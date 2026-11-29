@@ -6,6 +6,7 @@ import {
 import { RAIL_CLASSES, RAIL_QUOTAS, BERTH_TYPES, STATIONS, parseIrctc, statusKind, legLinks } from "./lib/rail.js";
 import { VISA_ZONES, VISA_ENTRIES, VISA_KINDS, visaStatus, visaFor, visaPlace, maskNo, byRecent } from "./lib/visa.js";
 import { createGlobe, GROUND_STYLE } from "./globe.js";
+import { createRoutes } from "./routes.js";
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -14,7 +15,7 @@ const fmt = n => Math.round(n).toLocaleString("en-US");
 const TODAY = todayISO();
 const INKS = ["#FF6F91", "#7CC4FF", "#F6C667", "#5FD6A8", "#A18CFF", "#FF8A5B"];
 
-let REF, LAND = null, globe, me = { canWrite: false, features: {} };
+let REF, LAND = null, globe, routesView = null, me = { canWrite: false, features: {} };
 let VISAS = [];
 let flights = [], tripData = { trips: [], home: null }, FLAGS = new Map(), GROUPS = [], PEOPLE = [{ id: "me", name: "Me" }];
 const ui = { person: (() => { try { return localStorage.getItem("wander.person") || "me"; } catch { return "me"; } })(), tab: "overview", year: "all", airline: "all", showCancelled: false, q: "", status: "all", sort: "date", dir: -1, limit: 80, sel: null, editing: null, confirmDel: null, trip: null, replaying: false };
@@ -101,6 +102,8 @@ const initials = n => String(n).trim().split(/\s+/).map(w => w[0] || "").join(""
 const avatar = (id, sm) => `<span class="av${sm ? " sm" : ""}" style="--pc:${pColor(id)}" title="${esc(pName(id))}">${esc(initials(pName(id)))}</span>`;
 const defaultWho = () => (ui.person === "all" || !PEOPLE.some(p => p.id === ui.person) ? ["me"] : [ui.person]);
 const tripsUrl = () => `/api/trips?person=${encodeURIComponent(ui.person)}`;
+const peopleChips = () => PEOPLE.length < 2 ? "" : PEOPLE.map(p => `<button type="button" class="pchip" data-person="${esc(p.id)}" aria-pressed="${ui.person === p.id}" style="--pc:${pColor(p.id)}">${avatar(p.id)}${esc(p.name)}</button>`).join("")
+  + `<button type="button" class="pchip" data-person="all" aria-pressed="${ui.person === "all"}"><span class="av fam"></span>Family</button>`;
 function renderPeople() {
   const el = $("#people");
   if (PEOPLE.length < 2) { el.innerHTML = ""; return; }
@@ -264,6 +267,11 @@ async function boot() {
     onWheelHint: () => { const z = $("#zoomHint"); z.hidden = false; clearTimeout(z.t); z.t = setTimeout(() => (z.hidden = true), 1400); },
     isFree: () => isFullscreen(),
   });
+  routesView = createRoutes($("#p-routes"), {
+    world110: w110, world50: w50, ref: REF, ap,
+    list: () => visible(), people: peopleChips,
+    onPerson: pid => { if (pid !== ui.person) setPerson(pid); },
+  });
   fillLists();
   await reload();
   resetForm();
@@ -287,6 +295,7 @@ function render() {
   if (t === "overview") renderOverview();
   if (t === "trips") renderTrips();
   if (t === "journeys") renderJourneys();
+  if (t === "routes") routesView?.render(); else routesView?.stop();
   if (t === "insights") renderInsights();
   if (t === "logbook") renderTable();
   if (t === "review") renderReview();
@@ -1206,7 +1215,7 @@ async function replay() {
 
 /* ---------------- routing & wiring ---------------- */
 function go(tab, initial) {
-  if (!["overview", "journeys", "trips", "insights", "logbook", "visas", "review", "add"].includes(tab)) tab = "overview";
+  if (!["overview", "routes", "journeys", "trips", "insights", "logbook", "visas", "review", "add"].includes(tab)) tab = "overview";
   if ((tab === "add" && !me.canWrite) || (tab === "visas" && !me.features?.visas)) tab = "overview";
   ui.tab = tab; document.body.dataset.tab = tab;
   $$(".nav a").forEach(a => a.toggleAttribute("aria-current", a.dataset.tab === tab)); $$(".nav a[aria-current]").forEach(a => a.setAttribute("aria-current", "page"));
@@ -1246,6 +1255,7 @@ function wire() {
   $("#zOut").onclick = () => globe.zoomBy(1 / 1.5);
   $("#zFit").onclick = () => focusVisible();
   $("#scrollCue").onclick = e => { e.preventDefault(); window.scrollTo({ top: $("#hero").offsetHeight, behavior: "smooth" }); };
+  document.addEventListener("keydown", e => { if (ui.tab === "routes" && $("#modal").hidden) routesView?.key(e); });
   document.addEventListener("keydown", e => { if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !/input|textarea|select/i.test(document.activeElement?.tagName || "")) toggleFullscreen(); });
   document.addEventListener("fullscreenchange", () => $("#hero").classList.toggle("is-fs", isFullscreen()));
   const setBar = () => document.documentElement.style.setProperty("--bar-h", $(".bar").offsetHeight + "px");
