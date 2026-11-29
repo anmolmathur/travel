@@ -1,5 +1,5 @@
 /* global d3, topojson */
-// Routes: one journey at a time. A numbered list on one side; on the other a globe that turns and zooms so the
+// Routes: one journey at a time, by year (January to December) or all years, with autoplay. A numbered list on one side; on the other a globe that turns and zooms so the
 // route's two ends sit clearly in view, with the arc drawn and a plane (or train, car…) flying it, and dials for
 // distance, speed and elapsed time.
 import { durMin, hm, niceDate, airlineName, planeName, legName, modeOf, isAir, MODE_INFO, statusOf } from "./lib/core.js";
@@ -38,7 +38,7 @@ export function createRoutes(el, opts) {
   const coast110 = topojson.mesh(world110, world110.objects.countries);
   const coast50 = topojson.mesh(world50, world50.objects.countries);
   const graticule = d3.geoGraticule10();
-  let list = [], idx = 0, page = 0;
+  let list = [], idx = 0, page = 0, year = "all", playing = false, playTimer = 0;
   let canvas, ctx, W = 0, H = 0, dpr = 1, ro = null;
   // view: rotation [λ, φ] and zoom; the plane's progress t (0-1) along the selected route
   let view = { rot: [-72, -30], k: 1 }, from = null, to = null, t0 = 0, raf = 0, prog = 0, flyStart = 0, drag = null, userRot = null;
@@ -148,22 +148,85 @@ export function createRoutes(el, opts) {
       setDial(el.querySelector("#rdSpeed"), leg.kmh / 1000, leg.kmh ? `${leg.kmh}` : "–");
       setDial(el.querySelector("#rdTime"), e, hm(leg.mins * e));
     }
+    // autoplay: once the vehicle has landed, hold a moment, then go to the next journey
+    if (playing && leg && prog >= 1 && !from && !playTimer) playTimer = setTimeout(advance, reduceMotion ? 2500 : 1300);
     if (animating) raf = requestAnimationFrame(draw);
   }
   const kick = () => { if (!raf) raf = requestAnimationFrame(draw); };
 
-  function select(i, { animate = true } = {}) {
+  function select(i, { animate = true, keepPlaying = false } = {}) {
     if (!list.length) return;
+    if (!keepPlaying) stopPlay();
+    const prevPage = page;
     idx = (i + list.length) % list.length; page = Math.floor(idx / PAGE); userRot = null;
     const leg = legOf(list[idx]);
     if (leg) { to = framing(leg); from = animate && W ? { ...view } : null; if (!from) { view = { ...to }; flyStart = performance.now(); } t0 = performance.now(); }
-    renderSide(); kick();
+    renderSide(page === prevPage ? 0 : page > prevPage ? 1 : -1); kick();
   }
 
-  function renderSide() {
+  /* ---------- autoplay: the year's journeys, January to December ---------- */
+  function stopPlay() {
+    playing = false; clearTimeout(playTimer); playTimer = 0;
+    const b = el.querySelector("[data-play]"); if (b) { b.innerHTML = playLabel(); b.setAttribute("aria-pressed", "false"); }
+  }
+  // On "All years", Play plays the year of the journey on screen, January to December.
+  const playLabel = () => `▶ Play ${year === "all" ? (list[idx]?.date.slice(0, 4) || "year") : year}`;
+  function play() {
+    if (playing) { stopPlay(); return; }
+    if (!list.length) return;
+    if (year === "all") { year = list[idx].date.slice(0, 4); list = []; render(); idx = 0; }
+    playing = true;
+    const b = el.querySelector("[data-play]"); b.innerHTML = "❚❚ Pause"; b.setAttribute("aria-pressed", "true");
+    // start from January (the top of a year's list); from the end, start over
+    select(idx >= list.length - 1 || idx === 0 ? 0 : idx, { keepPlaying: true });
+  }
+  function advance() {
+    playTimer = 0;
+    if (!playing) return;
+    if (idx >= list.length - 1) { stopPlay(); return; } // reached December
+    select(idx + 1, { keepPlaying: true });
+  }
+
+  /** Jan–Dec strip under the globe: a tick per journey, the current one lit, the year so far filled in. */
+  function renderTimeline() {
+    const tl = el.querySelector(".rtimeline");
+    if (year === "all" || !list.length) { tl.hidden = true; return; }
+    tl.hidden = false;
+    const y0 = Date.parse(`${year}-01-01T00:00:00Z`), span = Date.parse(`${Number(year) + 1}-01-01T00:00:00Z`) - y0;
+    const at = d => Math.max(0, Math.min(100, (Date.parse(d + "T12:00:00Z") - y0) / span * 100));
+    const cur = list[idx];
+    tl.innerHTML = `<div class="rt-track"><i class="rt-fill" style="width:${at(cur.date)}%"></i>
+      ${list.map((f, n) => `<button type="button" class="rt-dot${n === idx ? " on" : ""}${n < idx ? " past" : ""}" style="left:${at(f.date)}%" data-i="${n}" aria-label="${esc(f.date)}" tabindex="-1"></button>`).join("")}</div>
+      <div class="rt-months">${["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"].map((m, i) => `<span${new Date(cur.date).getUTCMonth() === i ? ' class="on"' : ""}>${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][i]}</span>`).join("")}</div>`;
+  }
+
+  /** The list, one page at a time; a page turn slides in from the side it came from. */
+  function renderList(dir = 0) {
+    const tbl = el.querySelector(".rlist"), pages = Math.max(1, Math.ceil(list.length / PAGE));
+    page = Math.max(0, Math.min(pages - 1, page));
+    const start = page * PAGE, rows = list.slice(start, start + PAGE).map((g, j) => {
+      const l = legOf(g); const n = start + j;
+      return `<tr class="${n === idx ? "on" : ""}" data-i="${n}" tabindex="0"><td class="mono">${pad2(n + 1)}</td><td>${esc(l ? cityOf(l.a) : g.from)} <span class="arr">→</span> ${esc(l ? cityOf(l.b) : g.to)}${isAir(g) ? "" : ` <span class="rmode">${MODE_INFO[modeOf(g)].icon}</span>`}</td><td class="mono r">${esc(g.date.slice(2).split("-").reverse().join("."))}</td><td class="mono r">${l ? dur(l.mins) : "–"}</td></tr>`;
+    }).join("");
+    tbl.innerHTML = `<thead><tr><th>No.</th><th>Route</th><th class="r">Date</th><th class="r">Time</th></tr></thead><tbody>${rows}</tbody>`;
+    if (dir && !reduceMotion) tbl.querySelector("tbody").animate([{ transform: `translateX(${dir * 56}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 320, easing: "cubic-bezier(.2,.7,.2,1)" });
+    const pg = el.querySelector(".rpages");
+    pg.hidden = pages < 2;
+    pg.querySelector(".rp-label").textContent = `Page ${page + 1} of ${pages}`;
+    pg.querySelector('[data-page="-1"]').disabled = page === 0;
+    pg.querySelector('[data-page="1"]').disabled = page >= pages - 1;
+    pg.querySelector(".rp-dots").innerHTML = Array.from({ length: pages }, (_, p) => `<i class="${p === page ? "on" : ""}"></i>`).join("");
+  }
+  function turnPage(dir) {
+    const pages = Math.ceil(list.length / PAGE), next = page + dir;
+    if (next < 0 || next >= pages) return;
+    page = next; renderList(dir);
+  }
+
+  function renderSide(dir = 0) {
     const leg = legOf(list[idx] || {});
-    const head = el.querySelector(".rinfo"), tbl = el.querySelector(".rlist"), pager = el.querySelector(".rpager"), cap = el.querySelector(".rcap");
-    if (!leg) { head.innerHTML = ""; tbl.innerHTML = ""; return; }
+    const head = el.querySelector(".rinfo"), pager = el.querySelector(".rpager"), cap = el.querySelector(".rcap");
+    if (!leg) { head.innerHTML = ""; el.querySelector(".rlist").innerHTML = ""; return; }
     const f = leg.f, air = isAir(f), up = statusOf(f) === "upcoming";
     const what = [legName(f), air ? airlineName(ref, f.airline) : f.operator, air && f.aircraft ? planeName(ref, f.aircraft) : ""].filter(Boolean).map(esc).join(" · ");
     head.innerHTML = `<p class="rroute">${esc(cityOf(leg.a))} <span>→</span> ${esc(cityOf(leg.b))}</p>
@@ -171,39 +234,58 @@ export function createRoutes(el, opts) {
       <p class="rsub">${what || esc(MODE_INFO[leg.mode].label)}${f.duration ? "" : " · time estimated"}</p>
       <p class="rbig2">${leg.km.toLocaleString("en-IN")} <small>km</small></p>
       <p class="rsub dim">${esc(niceDate(f.date))}${f.time ? ` · ${esc(f.time)}` : ""}${up ? " · upcoming" : ""} · ${esc(f.from)} → ${esc(f.to)}${f.seat ? ` · seat ${esc(f.seat)}` : ""}</p>`;
-    const start = page * PAGE, rows = list.slice(start, start + PAGE).map((g, j) => {
-      const l = legOf(g); const n = start + j;
-      return `<tr class="${n === idx ? "on" : ""}" data-i="${n}" tabindex="0"><td class="mono">${pad2(n + 1)}</td><td>${esc(l ? cityOf(l.a) : g.from)} <span class="arr">→</span> ${esc(l ? cityOf(l.b) : g.to)}${isAir(g) ? "" : ` <span class="rmode">${MODE_INFO[modeOf(g)].icon}</span>`}</td><td class="mono r">${esc(g.date.slice(2).split("-").reverse().join("."))}</td><td class="mono r">${l ? dur(l.mins) : "–"}</td></tr>`;
-    }).join("");
-    tbl.innerHTML = `<thead><tr><th>No.</th><th>Route</th><th class="r">Date</th><th class="r">Time</th></tr></thead><tbody>${rows}</tbody>`;
+    renderList(dir);
     pager.querySelector(".rcount").textContent = `${pad2(idx + 1)} / ${pad2(list.length)}`;
     cap.innerHTML = `<span>FIG. ${pad2(idx + 1)} &nbsp; ${esc(cityOf(leg.a).toUpperCase())} TO ${esc(cityOf(leg.b).toUpperCase())}</span><span>${leg.mode === "air" ? "GREAT-CIRCLE ROUTE" : "STRAIGHT LINE · ROUTE APPROXIMATE"}</span>`;
+    renderTimeline();
+    const pb = el.querySelector("[data-play]"); if (pb && !playing) pb.innerHTML = playLabel();
+  }
+
+  function renderYears(all) {
+    const ys = [...new Set(all.map(f => f.date.slice(0, 4)))].sort().reverse();
+    if (year !== "all" && !ys.includes(year)) year = "all";
+    el.querySelector(".ryears").innerHTML = ["all", ...ys].map(y => `<button type="button" class="ryear" data-year="${y}" aria-pressed="${y === year}">${y === "all" ? "All years" : y}${y === "all" ? "" : ` <small>${all.filter(f => f.date.startsWith(y)).length}</small>`}</button>`).join("");
+    const b = el.querySelector("[data-play]"); if (b && !playing) b.innerHTML = playLabel();
   }
 
   function mount() {
     el.innerHTML = `<div class="routes">
       <div class="rside">
         <div class="rpeople" role="group" aria-label="Whose journeys"></div>
+        <div class="ryears" role="group" aria-label="Year"></div>
         <div class="rinfo" aria-live="polite"></div>
-        <table class="rlist"></table>
-        <div class="rpager"><button class="rnav" type="button" data-step="-1" aria-label="Previous journey">←</button><button class="rnav" type="button" data-step="1" aria-label="Next journey">→</button><span class="rcount mono"></span></div>
+        <div class="rlistwrap"><table class="rlist"></table></div>
+        <div class="rpages" hidden><button class="rp-btn" type="button" data-page="-1" aria-label="Previous page">‹</button><span class="rp-label mono"></span><span class="rp-dots"></span><button class="rp-btn" type="button" data-page="1" aria-label="Next page">›</button></div>
+        <div class="rpager"><button class="rnav" type="button" data-step="-1" aria-label="Previous journey">←</button><button class="rnav" type="button" data-step="1" aria-label="Next journey">→</button><span class="rcount mono"></span><button class="btn rplay" type="button" data-play aria-pressed="false"></button></div>
       </div>
       <div class="rstage"><canvas aria-label="Globe showing the selected route" role="img"></canvas>
         <i class="rc tl"></i><i class="rc tr"></i><i class="rc bl"></i><i class="rc br"></i>
         <div class="rdials left">${dial("rdKm", "KM FLOWN")}${dial("rdSpeed", "AVG KM/H")}</div>
         <div class="rdials right">${dial("rdTime", "ELAPSED H")}</div>
+        <div class="rtimeline" hidden></div>
         <div class="rcap mono"></div>
       </div></div>`;
     canvas = el.querySelector("canvas"); ctx = canvas.getContext("2d");
     ro = new ResizeObserver(resize); ro.observe(canvas);
     el.onclick = e => {
-      const r = e.target.closest("tr[data-i]"); if (r) { select(+r.dataset.i); return; }
+      const r = e.target.closest("[data-i]"); if (r) { select(+r.dataset.i); return; }
       const s = e.target.closest("[data-step]"); if (s) { select(idx + Number(s.dataset.step)); return; }
+      const pg = e.target.closest("[data-page]"); if (pg) { turnPage(Number(pg.dataset.page)); return; }
+      const y = e.target.closest("[data-year]"); if (y) { if (y.dataset.year !== year) { year = y.dataset.year; stopPlay(); list = []; render(); } return; }
+      if (e.target.closest("[data-play]")) { play(); return; }
       const p = e.target.closest("[data-person]"); if (p) opts.onPerson(p.dataset.person);
     };
     el.onkeydown = e => { const r = e.target.closest("tr[data-i]"); if (r && e.key === "Enter") select(+r.dataset.i); };
+    // swipe the list sideways to turn pages
+    const wrap = el.querySelector(".rlistwrap"); let sx = null, sy = 0;
+    wrap.addEventListener("touchstart", e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    wrap.addEventListener("touchend", e => {
+      if (sx == null) return;
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) turnPage(dx < 0 ? 1 : -1);
+    }, { passive: true });
     // drag to look around; the next selection re-frames
-    canvas.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY, rot: [...view.rot] }; canvas.setPointerCapture(e.pointerId); kick(); };
+    canvas.onpointerdown = e => { stopPlay(); drag = { x: e.clientX, y: e.clientY, rot: [...view.rot] }; canvas.setPointerCapture(e.pointerId); kick(); };
     canvas.onpointermove = e => {
       if (!drag) return;
       const s = 0.25 / view.k;
@@ -213,29 +295,43 @@ export function createRoutes(el, opts) {
     canvas.ondblclick = () => select(idx);
   }
 
+  /**
+   * Show the journeys: one year from January to December, or all years newest first.
+   * Keeps the current journey selected if it's still in the list.
+   */
+  function render() {
+    if (!el.querySelector(".routes")) mount();
+    const keep = list[idx]?.id;
+    const all = opts.list().filter(f => f.status !== "cancelled" && ap(f.from) && ap(f.to));
+    el.querySelector(".rpeople").innerHTML = opts.people();
+    renderYears(all);
+    const key = f => f.date + (f.time || "");
+    list = year === "all" ? all.sort((a, b) => key(b).localeCompare(key(a))) : all.filter(f => f.date.startsWith(year)).sort((a, b) => key(a).localeCompare(key(b)));
+    if (!list.length) {
+      stopPlay();
+      el.querySelector(".rinfo").innerHTML = `<div class="empty"><h2>No journeys to show</h2><p>Add a flight, or pick someone else above.</p></div>`;
+      el.querySelector(".rlist").innerHTML = ""; el.querySelector(".rcap").innerHTML = ""; el.querySelector(".rcount").textContent = "";
+      el.querySelector(".rpages").hidden = true; el.querySelector(".rtimeline").hidden = true;
+      ctx && ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    const i = keep ? list.findIndex(f => f.id === keep) : -1;
+    select(i >= 0 ? i : 0, { animate: false, keepPlaying: playing });
+    resize();
+  }
+
   return {
-    /** Show the journeys (newest first). Keeps the current journey selected if it's still in the list. */
-    render() {
-      if (!el.querySelector(".routes")) mount();
-      const keep = list[idx]?.id;
-      list = opts.list().filter(f => f.status !== "cancelled" && ap(f.from) && ap(f.to)).sort((a, b) => (b.date + (b.time || "")).localeCompare(a.date + (a.time || "")));
-      el.querySelector(".rpeople").innerHTML = opts.people();
-      if (!list.length) {
-        el.querySelector(".rinfo").innerHTML = `<div class="empty"><h2>No journeys to show</h2><p>Add a flight, or pick someone else above.</p></div>`;
-        el.querySelector(".rlist").innerHTML = ""; el.querySelector(".rcap").innerHTML = ""; el.querySelector(".rcount").textContent = "";
-        ctx && ctx.clearRect(0, 0, canvas.width, canvas.height);
-        return;
-      }
-      const i = keep ? list.findIndex(f => f.id === keep) : -1;
-      select(i >= 0 ? i : 0, { animate: false });
-      resize();
-    },
-    /** Arrow keys step through journeys while the screen is open. */
+    render,
+    /** ← → step through journeys, PageUp/PageDown turn pages, Space plays or pauses. */
     key(e) {
+      if (/input|textarea|select|button/i.test(document.activeElement?.tagName || "") && e.key === " ") return;
       if (/input|textarea|select/i.test(document.activeElement?.tagName || "")) return;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); select(idx + 1); }
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); select(idx - 1); }
+      if (e.key === "PageDown") { e.preventDefault(); turnPage(1); }
+      if (e.key === "PageUp") { e.preventDefault(); turnPage(-1); }
+      if (e.key === " ") { e.preventDefault(); play(); }
     },
-    stop() { cancelAnimationFrame(raf); raf = 0; },
+    stop() { stopPlay(); cancelAnimationFrame(raf); raf = 0; },
   };
 }

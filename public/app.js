@@ -269,7 +269,7 @@ async function boot() {
   });
   routesView = createRoutes($("#p-routes"), {
     world110: w110, world50: w50, ref: REF, ap,
-    list: () => visible(), people: peopleChips,
+    list: () => visible(true), people: peopleChips, // Routes has its own year filter
     onPerson: pid => { if (pid !== ui.person) setPerson(pid); },
   });
   fillLists();
