@@ -614,3 +614,9 @@ body[data-tab="routes"] .hero{display:none}
   .rt-months{font-size:8.5px;letter-spacing:.04em}
   .rpager{flex-wrap:wrap}
 }
+.rwho{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 0;font-size:13.5px;color:var(--ink-2)}
+.rwho span{display:inline-flex;align-items:center;gap:7px}
+.rwho i{width:18px;height:3px;border-radius:2px;background:var(--pc);box-shadow:0 0 6px var(--pc)}
+.rdots{display:inline-flex;gap:3px;margin-left:6px;vertical-align:middle}
+.rdots i{width:7px;height:7px;border-radius:50%}
+.rdial small{white-space:nowrap}

@@ -115,8 +115,28 @@ export function createRoutes(el, opts) {
       // the whole route faintly, then the flown part bright, then the vehicle at its head
       const line = n => ({ type: "LineString", coordinates: d3.range(0, n + 0.0001, n / 64).map(at) });
       ctx.setLineDash([2, 5]); ctx.strokeStyle = `rgba(${style.rgb},0.35)`; ctx.lineWidth = 1.2; ctx.beginPath(); path(line(1)); ctx.stroke();
-      ctx.setLineDash(style.dash); ctx.strokeStyle = style.color; ctx.lineWidth = 2.2; ctx.shadowColor = `rgba(${style.rgb},0.6)`; ctx.shadowBlur = 10;
-      if (e > 0.002) { ctx.beginPath(); path(line(e)); ctx.stroke(); }
+      const who = opts.travellers ? opts.travellers(leg.f) : [];
+      if (who.length && e > 0.002) {
+        // one line per traveller, in their colour, side by side; the mode keeps its dash (rail, road, sea)
+        const centre = [-view.rot[0], -view.rot[1]], n = 64, pts = [];
+        for (let i = 0; i <= n; i++) { const g = at(e * i / n); pts.push(d3.geoDistance(g, centre) < Math.PI / 2 - 0.01 ? P(g) : null); }
+        const gap = who.length > 3 ? 3.2 : 4.2;
+        who.forEach((w, k) => {
+          const off = (k - (who.length - 1) / 2) * gap;
+          ctx.setLineDash(style.dash); ctx.strokeStyle = w.color; ctx.lineWidth = who.length > 2 ? 2 : 2.4; ctx.shadowColor = w.color + "99"; ctx.shadowBlur = 8;
+          ctx.beginPath(); let pen = false;
+          for (let i = 0; i <= n; i++) {
+            const p = pts[i]; if (!p) { pen = false; continue; }
+            const a = pts[i - 1] || p, b = pts[i + 1] || p, dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+            const x = p[0] - dy / len * off, y = p[1] + dx / len * off;
+            if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+          }
+          ctx.stroke();
+        });
+      } else {
+        ctx.setLineDash(style.dash); ctx.strokeStyle = style.color; ctx.lineWidth = 2.2; ctx.shadowColor = `rgba(${style.rgb},0.6)`; ctx.shadowBlur = 10;
+        if (e > 0.002) { ctx.beginPath(); path(line(e)); ctx.stroke(); }
+      }
       ctx.shadowBlur = 0; ctx.setLineDash([]);
       const head = P(at(e)), ahead = P(at(Math.min(1, e + 0.01))), behind = P(at(Math.max(0, e - 0.01)));
       const visible = p => d3.geoDistance(p, [-view.rot[0], -view.rot[1]]) < Math.PI / 2 - 0.01;
@@ -144,7 +164,7 @@ export function createRoutes(el, opts) {
       }
       // dials follow the plane
       setDial(el.querySelector("#rdKm"), e, `${Math.round(leg.km * e).toLocaleString("en-IN")}`);
-      el.querySelector("#rdKm small").textContent = leg.mode === "air" ? "KM FLOWN" : "KM TRAVELLED";
+      el.querySelector("#rdKm small").textContent = leg.mode === "air" ? "KM FLOWN" : "KM SO FAR";
       setDial(el.querySelector("#rdSpeed"), leg.kmh / 1000, leg.kmh ? `${leg.kmh}` : "–");
       setDial(el.querySelector("#rdTime"), e, hm(leg.mins * e));
     }
@@ -206,7 +226,7 @@ export function createRoutes(el, opts) {
     page = Math.max(0, Math.min(pages - 1, page));
     const start = page * PAGE, rows = list.slice(start, start + PAGE).map((g, j) => {
       const l = legOf(g); const n = start + j;
-      return `<tr class="${n === idx ? "on" : ""}" data-i="${n}" tabindex="0"><td class="mono">${pad2(n + 1)}</td><td>${esc(l ? cityOf(l.a) : g.from)} <span class="arr">→</span> ${esc(l ? cityOf(l.b) : g.to)}${isAir(g) ? "" : ` <span class="rmode">${MODE_INFO[modeOf(g)].icon}</span>`}</td><td class="mono r">${esc(g.date.slice(2).split("-").reverse().join("."))}</td><td class="mono r">${l ? dur(l.mins) : "–"}</td></tr>`;
+      return `<tr class="${n === idx ? "on" : ""}" data-i="${n}" tabindex="0"><td class="mono">${pad2(n + 1)}</td><td>${esc(l ? cityOf(l.a) : g.from)} <span class="arr">→</span> ${esc(l ? cityOf(l.b) : g.to)}${isAir(g) ? "" : ` <span class="rmode">${MODE_INFO[modeOf(g)].icon}</span>`}${travellerDots(g)}</td><td class="mono r">${esc(g.date.slice(2).split("-").reverse().join("."))}</td><td class="mono r">${l ? dur(l.mins) : "–"}</td></tr>`;
     }).join("");
     tbl.innerHTML = `<thead><tr><th>No.</th><th>Route</th><th class="r">Date</th><th class="r">Time</th></tr></thead><tbody>${rows}</tbody>`;
     if (dir && !reduceMotion) tbl.querySelector("tbody").animate([{ transform: `translateX(${dir * 56}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 320, easing: "cubic-bezier(.2,.7,.2,1)" });
@@ -223,6 +243,10 @@ export function createRoutes(el, opts) {
     page = next; renderList(dir);
   }
 
+  /** Who was on this journey, each in their line colour (only when the logbook has more than one person). */
+  const travellerChips = f => { const w = opts.travellers ? opts.travellers(f) : []; return w.length ? `<p class="rwho">${w.map(t => `<span style="--pc:${t.color}"><i></i>${esc(t.name)}</span>`).join("")}</p>` : ""; };
+  const travellerDots = f => { const w = opts.travellers ? opts.travellers(f) : []; return w.length ? ` <span class="rdots">${w.map(t => `<i style="background:${t.color}" title="${esc(t.name)}"></i>`).join("")}</span>` : ""; };
+
   function renderSide(dir = 0) {
     const leg = legOf(list[idx] || {});
     const head = el.querySelector(".rinfo"), pager = el.querySelector(".rpager"), cap = el.querySelector(".rcap");
@@ -232,6 +256,7 @@ export function createRoutes(el, opts) {
     head.innerHTML = `<p class="rroute">${esc(cityOf(leg.a))} <span>→</span> ${esc(cityOf(leg.b))}</p>
       <h2 class="rbig">${dur(leg.mins)}</h2>
       <p class="rsub">${what || esc(MODE_INFO[leg.mode].label)}${f.duration ? "" : " · time estimated"}</p>
+      ${travellerChips(f)}
       <p class="rbig2">${leg.km.toLocaleString("en-IN")} <small>km</small></p>
       <p class="rsub dim">${esc(niceDate(f.date))}${f.time ? ` · ${esc(f.time)}` : ""}${up ? " · upcoming" : ""} · ${esc(f.from)} → ${esc(f.to)}${f.seat ? ` · seat ${esc(f.seat)}` : ""}</p>`;
     renderList(dir);

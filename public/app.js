@@ -270,6 +270,8 @@ async function boot() {
   routesView = createRoutes($("#p-routes"), {
     world110: w110, world50: w50, ref: REF, ap,
     list: () => visible(true), people: peopleChips, // Routes has its own year filter
+    // one coloured line per traveller (their avatar colour); none when there's only one person in the logbook
+    travellers: f => (PEOPLE.length < 2 ? [] : whoOf(f).map(id => ({ id, name: pName(id), color: pColor(id) }))),
     onPerson: pid => { if (pid !== ui.person) setPerson(pid); },
   });
   fillLists();
