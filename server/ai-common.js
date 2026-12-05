@@ -64,7 +64,8 @@ Return a JSON array. Each item:
  "flight":"airline IATA code + number, no space, e.g. 6E5297","seat":"e.g. 27C or empty","seatType":"window|middle|aisle or empty",
  "cabin":"economy|premium|business|first","aircraft":"IATA aircraft type code like 32N or 77W if stated, else empty",
  "duration":"H:MM if stated, else empty","note":"booking reference / PNR if present, else empty"}
-Rules: one item per segment, including connections and return legs. Convert city names to that city's main airport code;
+Rules: one item per segment, including connections and return legs. Several passengers' tickets for the same train, flight or bus
+(same date, route and number) are ONE segment: put every seat in "seat" separated by ", " (e.g. "8/10D, 8/10C" for coach/seat). Convert city names to that city's main airport code;
 for train, car, bus and ferry legs use the main airport code of each end city. For those legs "flight" is the train or service number, or empty.
 A car rental or cab booking is one car leg from the pick-up city to the drop-off city (skip it if both are the same city and no other destination is given).
 If a year is missing, use the next occurrence on or after today for bookings, else the most recent past date.

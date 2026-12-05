@@ -8,6 +8,7 @@ import {
 import { cleanPnr, cleanRail } from "../public/lib/rail.js";
 import { cleanVisa, visaStatus, parseVisaMrz, tidyRead, byRecent, visaPlace, VISA_ZONES, VISA_ENTRIES } from "../public/lib/visa.js";
 import { buildXlsx } from "./xlsx.js";
+import { preparePdf } from "./pdf.js";
 import { randomBytes } from "node:crypto";
 import { createAI, PROVIDERS } from "./ai.js";
 import { createSearch } from "./search.js";
@@ -16,7 +17,7 @@ import { cleanPlan, tidyOptions, planStatus, resolvePlace, shortCity } from "../
 
 export class InputError extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 
-export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEnv = "", makeSearch = createSearch, lookupProvider, defaultPeople = "", chanceProvider = createConfirmTkt() }) {
+export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEnv = "", makeSearch = createSearch, lookupProvider, defaultPeople = "", chanceProvider = createConfirmTkt(), pdfPrep = preparePdf }) {
   const all = () => db.list().map(f => normalize(f, ref));
   const today = () => todayISO();
 
@@ -518,6 +519,15 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
       const m = /^data:(image\/(?:png|jpeg|webp|gif|heic)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(image);
       if (!m) throw new InputError("Send a PDF, or a PNG, JPEG, WebP, GIF or HEIC image.");
       img = { mimeType: m[1], data: m[2] };
+    }
+    if (img?.mimeType === "application/pdf") {
+      // Unlock owner-password PDFs (AI services refuse them) and pass the PDF's own words along too.
+      const pdf = await pdfPrep(img.data);
+      if (pdf.text) text = [text, `TEXT OF THE ATTACHED PDF:\n${pdf.text}`].filter(Boolean).join("\n\n");
+      if (pdf.encrypted && !pdf.unlocked) {
+        if (!pdf.text) throw new InputError("That PDF is locked, so it can't be read. Open it, take a screenshot of the ticket and add that instead, or paste the ticket text.");
+        img = null; // the words are enough; a locked file would only make the AI refuse the request
+      } else img.data = pdf.data;
     }
     const rows = await gemini.extract({ text, image: img, today: today() });
     return rows.map(r => {
