@@ -52,7 +52,7 @@ export function withPrompts(core) {
     get smartModel() { return core.smartModel; },
     listModels: () => core.listModels(),
     status,
-    /** Pull flight segments out of booking text and/or a ticket image. */
+    /** Pull flight segments out of booking text and/or a ticket image or PDF. */
     async extract({ text, image, today }) {
       const parts = [{ text: `You extract travel segments (flights, and any train, car, bus or ferry legs) from travel bookings, e-tickets, itineraries and boarding passes.
 Today is ${today}.

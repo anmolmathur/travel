@@ -515,8 +515,8 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
     if (!text && !image) throw new InputError("Send booking text or an image.");
     let img = null;
     if (image) {
-      const m = /^data:(image\/(?:png|jpeg|webp|gif|heic));base64,([A-Za-z0-9+/=]+)$/.exec(image);
-      if (!m) throw new InputError("The image must be a PNG, JPEG, WebP, GIF or HEIC data URL.");
+      const m = /^data:(image\/(?:png|jpeg|webp|gif|heic)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(image);
+      if (!m) throw new InputError("Send a PDF, or a PNG, JPEG, WebP, GIF or HEIC image.");
       img = { mimeType: m[1], data: m[2] };
     }
     const rows = await gemini.extract({ text, image: img, today: today() });

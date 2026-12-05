@@ -1167,7 +1167,7 @@ async function shrink(file, max = 1800) {
 }
 async function smartGo() {
   const text = $("#smartText").value.trim(), st = $("#smartStatus");
-  if (!text && !smartImage) { st.textContent = "Paste booking text or add an image first."; return; }
+  if (!text && !smartImage) { st.textContent = "Paste booking text, or add a PDF or image first."; return; }
   st.textContent = "Reading your booking…"; $("#smartGo").disabled = true;
   try {
     const { flights: rows } = await api("/api/ai/extract", { method: "POST", body: JSON.stringify({ text, image: smartImage }) });
@@ -1337,7 +1337,20 @@ function wire() {
     try { const r = await api("/api/import", { method: "POST", body: await f.text(), raw: true, headers: { "content-type": "text/csv" } }); toast(`Imported ${r.added}${r.skipped ? `, skipped ${r.skipped} duplicates` : ""}${r.failed ? `, ${r.failed} couldn't be read` : ""}.`); await reload(); }
     catch (err) { toast(err.message); }
   };
-  const drop = $("#drop"), pick = async f => { if (!f || !/^image\//.test(f.type)) { $("#smartStatus").textContent = "Choose an image file."; return; } try { smartImage = await shrink(f); } catch (e) { $("#smartStatus").textContent = e.message; return; } drop.classList.add("on"); $("#dropText").textContent = `Image ready: ${f.name}. Click to replace.`; };
+  // An image is shrunk before upload; a PDF (e-tickets, booking confirmations) goes as it is, up to 8 MB.
+  const isPdf = f => f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
+  const drop = $("#drop"), pick = async f => {
+    $("#smartStatus").textContent = "";
+    if (!f || !(isPdf(f) || /^image\//.test(f.type) || !f.type)) { $("#smartStatus").textContent = "Choose a PDF or an image."; return; }
+    try {
+      if (isPdf(f)) {
+        if (f.size > 8 * 1024 * 1024) { $("#smartStatus").textContent = "That PDF is over 8 MB. Try a smaller file or a screenshot."; return; }
+        const url = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(new Error("That PDF couldn't be read.")); r.readAsDataURL(f); });
+        smartImage = String(url).replace(/^data:[^;]*;/, "data:application/pdf;"); // some phones label PDFs octet-stream
+      } else smartImage = await shrink(f);
+    } catch (e) { $("#smartStatus").textContent = e.message; return; }
+    drop.classList.add("on"); $("#dropText").textContent = `${isPdf(f) ? "PDF" : "Image"} ready: ${f.name}. Click to replace.`;
+  };
   $("#smartImg").onchange = e => pick(e.target.files[0]);
   drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("on"); });
   drop.addEventListener("dragleave", () => { if (!smartImage) drop.classList.remove("on"); });

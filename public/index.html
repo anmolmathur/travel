@@ -157,9 +157,9 @@
         <datalist id="apList"></datalist><datalist id="acList"></datalist>
       </form>
       <div class="card smart">
-        <div class="card-head"><h2><span class="spark">✦</span> Smart add</h2><p>Paste a booking confirmation or itinerary, or drop a boarding-pass screenshot. The AI finds every flight; you check them before they're saved.</p></div>
+        <div class="card-head"><h2><span class="spark">✦</span> Smart add</h2><p>Paste a booking confirmation or itinerary, or drop an e-ticket PDF or boarding-pass screenshot. The AI finds every flight; you check them before they're saved.</p></div>
         <textarea id="smartText" rows="7" placeholder="e.g. Booking ABC12D — AI 131 Mumbai to London Heathrow, 14 Nov 2026 13:30, seat 22J"></textarea>
-        <label class="drop" id="drop" tabindex="0"><input type="file" id="smartImg" accept="image/*" hidden><span id="dropText">Drop a boarding pass or ticket image, or click to choose</span></label>
+        <label class="drop" id="drop" tabindex="0"><input type="file" id="smartImg" accept="image/*,application/pdf,.pdf" hidden><span id="dropText">Drop an e-ticket PDF, boarding pass or screenshot, or click to choose</span></label>
         <div class="row"><button class="btn primary" id="smartGo" type="button">Find flights</button><span class="muted" id="smartStatus"></span></div>
         <div class="parsed" id="parsed"></div>
         <p class="fine">A booking reference alone can't be looked up: airlines only show bookings on their own sites. The confirmation email always lists the flights, so paste that instead.</p>
