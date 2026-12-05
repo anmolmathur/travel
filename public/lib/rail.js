@@ -1,3 +1,5 @@
+// Train helpers. Indian Railways gets the full treatment (classes, quotas, IRCTC SMS, PNR links); a train anywhere
+// else is marked intl and keeps plain details: station names, fare class, coach and seat.
 // Indian Railways helpers: ticket details on train legs, an IRCTC SMS reader, and quick links.
 // Pure functions, shared by the browser and the server. No network: everything here works offline.
 
@@ -60,6 +62,7 @@ export function cleanRail(r) {
   })).filter(p => Object.keys(p).length);
   const time = v => (/^\d{1,2}:\d{2}$/.test(String(v ?? "").trim()) ? String(v).trim().padStart(5, "0") : "");
   const out = compact({
+    intl: r.intl === true || r.intl === "true", fromName: txt(r.fromName, 60), toName: txt(r.toName, 60), fare: txt(r.fare, 40),
     trainName: txt(r.trainName, 60), cls: RAIL_CLASSES[up(r.cls, 3)] ? up(r.cls, 3) : "", quota: RAIL_QUOTAS[up(r.quota, 3)] ? up(r.quota, 3) : "",
     fromStn: up(r.fromStn, 6).replace(/[^A-Z]/g, ""), toStn: up(r.toStn, 6).replace(/[^A-Z]/g, ""), arr: time(r.arr), arrDay: Math.max(0, Math.min(3, parseInt(r.arrDay, 10) || 0)) || "",
     platform: up(r.platform, 6), status: up(r.status, 24), chart: r.chart === true || r.chart === "true", updatedAt: txt(r.updatedAt, 30), passengers: pax,
@@ -129,6 +132,14 @@ export function parseIrctc(text, today = new Date().toISOString().slice(0, 10)) 
 export function legLinks(f) {
   const g = q => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
   const s = (label, q) => ({ label, q, href: g(q) });
+  if (f.mode === "train" && f.rail?.intl) {
+    const train = String(f.flight || "").trim(), op = f.operator || "";
+    return [
+      train && s("Live status", `${op} ${train} train live status ${f.date || ""}`.trim()),
+      f.rail.fromName && s("Departures board", `${f.rail.fromName} station departures`),
+      op && s("Operator help", `${op} customer service manage booking`),
+    ].filter(Boolean);
+  }
   if (f.mode === "train") {
     const train = (f.flight || "").replace(/\D/g, "").slice(0, 5), pnr = f.pnr;
     return [

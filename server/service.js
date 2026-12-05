@@ -511,7 +511,15 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
     return gemini.status();
   }
 
-  async function aiExtract({ text, image }) {
+  /** Smart add as a polled job: reading a PDF can take longer than a proxy waits for one request. */
+  function startExtract(body = {}) {
+    needAI();
+    if (!body.text && !body.image) throw new InputError("Send booking text or an image.");
+    return runJob(() => aiExtract({ text: body.text, image: body.image, budgetMs: VISA_JOB_MS }).then(flights => ({ flights })));
+  }
+  function extractJob(id) { return jobStatus(id, "That read has expired. Try again."); }
+
+  async function aiExtract({ text, image, budgetMs }) {
     const gemini = needAI();
     if (!text && !image) throw new InputError("Send booking text or an image.");
     let img = null;
@@ -529,7 +537,7 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
         img = null; // the words are enough; a locked file would only make the AI refuse the request
       } else img.data = pdf.data;
     }
-    const rows = await gemini.extract({ text, image: img, today: today() });
+    const rows = await gemini.extract({ text, image: img, today: today(), ...(budgetMs ? { budgetMs } : {}) });
     return rows.map(r => {
       const f = normalize({ ...r, flight: String(r.flight || "") }, ref);
       if (f.duration && !/^\d{1,2}:\d{2}$/.test(f.duration)) f.duration = "";
@@ -609,7 +617,7 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
   return {
     all, create, replace, patch, remove, trainChance, replaceAirport, people, setPeople, setTravellers, importCSV, query, stats, reviewQueue, trips,
     exportCSV: () => toOpenFlightsCSV(all(), ref, today()),
-    aiStatus, aiExtract, aiAsk, aiStory, aiNameTrips, aiWhereNext, lookup, aiSettings, setAISettings, aiModels,
+    aiStatus, aiExtract, startExtract, extractJob, aiAsk, aiStory, aiNameTrips, aiWhereNext, lookup, aiSettings, setAISettings, aiModels,
     searchSettings, setSearchSettings, webSearch, aiDigest,
     plans, createPlan, updatePlan, removePlan, advisePlan, startPlanAdvice, addPlanBookings, jobStatus,
     visas, visasXlsx, createVisa, updateVisa, removeVisa, visaPhoto, aiVisa, startVisaRead, visaReadJob,
