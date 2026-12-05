@@ -34,3 +34,16 @@ test("Smart add accepts a PDF, still refuses other files", async () => {
   assert.equal(seen.mimeType, "application/pdf"); assert.equal(rows[0].to, "NRT"); assert.equal(rows[0].error, null);
   await assert.rejects(svc.aiExtract({ image: "data:text/html;base64,PGI+" }), /PDF, or a PNG/);
 });
+
+test("a ticket PDF can hold trains, buses, ferries and drives, not just flights (made-up sample legs)", async () => {
+  const legs = [
+    { mode: "train", date: "2027-04-02", from: "BOM", to: "DEL", flight: "12951", pnr: "1234567890", operator: "Indian Railways", rail: { trainName: "Sample Rajdhani", cls: "3A", fromStn: "MMCT", toStn: "NDLS" } },
+    { mode: "bus", date: "2027-04-05", from: "DEL", to: "IXC", operator: "Sample Travels" },
+    { mode: "ferry", date: "2027-04-09", from: "BOM", to: "GOI" },
+    { mode: "car", date: "2027-04-12", from: "GOI", to: "IXG" },
+  ];
+  const svc = createService({ db: openDb(":memory:"), ref, makeAI: () => ({ extract: async () => legs }), aiEnv: { apiKey: "k" } });
+  const rows = await svc.aiExtract({ image: `data:application/pdf;base64,${PDF.data}` });
+  assert.deepEqual(rows.map(r => r.mode || "air"), ["train", "bus", "ferry", "car"]);
+  for (const r of rows) assert.equal(r.error, null, `${r.mode} ${r.from}-${r.to}: ${r.error}`);
+});

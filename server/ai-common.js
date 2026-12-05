@@ -54,7 +54,7 @@ export function withPrompts(core) {
     status,
     /** Pull flight segments out of booking text and/or a ticket image or PDF. */
     async extract({ text, image, today }) {
-      const parts = [{ text: `You extract travel segments (flights, and any train, car, bus or ferry legs) from travel bookings, e-tickets, itineraries and boarding passes.
+      const parts = [{ text: `You extract travel segments (flights, and any train, car, bus or ferry legs) from travel bookings, e-tickets, itineraries and boarding passes: airline tickets, train tickets (e.g. IRCTC e-tickets, Eurail, Trenitalia), bus tickets (e.g. redBus), ferry tickets, and car rentals, cab or chauffeur bookings and self-drive road trips.
 Today is ${today}.
 Return a JSON array. Each item:
 {"mode":"air|train|car|bus|ferry","date":"YYYY-MM-DD","time":"HH:MM local departure or empty","from":"IATA airport code","to":"IATA airport code",
@@ -66,8 +66,9 @@ Return a JSON array. Each item:
  "duration":"H:MM if stated, else empty","note":"booking reference / PNR if present, else empty"}
 Rules: one item per segment, including connections and return legs. Convert city names to that city's main airport code;
 for train, car, bus and ferry legs use the main airport code of each end city. For those legs "flight" is the train or service number, or empty.
+A car rental or cab booking is one car leg from the pick-up city to the drop-off city (skip it if both are the same city and no other destination is given).
 If a year is missing, use the next occurrence on or after today for bookings, else the most recent past date.
-Never invent flights. If there are none, return [].
+Never invent segments. If there are none, return [].
 ${text ? `\nBOOKING TEXT:\n"""\n${String(text).slice(0, 20000)}\n"""` : ""}` }];
       if (image) parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
       return asArray(await generate({ parts, temperature: 0.1 }));

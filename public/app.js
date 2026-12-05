@@ -1171,16 +1171,24 @@ async function smartGo() {
   st.textContent = "Reading your booking…"; $("#smartGo").disabled = true;
   try {
     const { flights: rows } = await api("/api/ai/extract", { method: "POST", body: JSON.stringify({ text, image: smartImage }) });
-    parsed = rows; st.textContent = rows.length ? `Found ${rows.length} flight${rows.length > 1 ? "s" : ""}. Check them, then add.` : "No flights found in that.";
+    parsed = rows; st.textContent = rows.length ? `Found ${rows.length} ${rows.length > 1 ? "journeys" : "journey"}${legKinds(rows)}. Check them, then add.` : "No flights, trains, buses, ferries or drives found in that.";
   } catch (e) { st.textContent = e.message; }
   $("#smartGo").disabled = false; renderParsed();
+}
+/** " (1 flight, 2 trains)" when a booking mixes modes; "" when every leg is a flight. */
+function legKinds(rows) {
+  const n = rows.reduce((m, r) => m.set(modeOf(r), (m.get(modeOf(r)) || 0) + 1), new Map());
+  if (n.size === 1 && n.has("air")) return "";
+  const word = { air: "flight", train: "train", bus: "bus", car: "drive", ferry: "ferry" };
+  const plural = (w, c) => c > 1 ? (w === "bus" ? "buses" : w === "ferry" ? "ferries" : w + "s") : w;
+  return ` (${[...n].map(([m, c]) => `${c} ${plural(word[m] || m, c)}`).join(", ")})`;
 }
 function renderParsed() {
   const ok = parsed.filter(r => !r.error).length;
   $("#parsed").innerHTML = parsed.map((r, i) => `<div class="pc" data-i="${i}"><span class="mono">${esc(r.date || "no date")}</span><b class="mono">${esc(legName(r))}</b><span class="mono">${esc(r.from)} ${isAir(r) ? "→" : MODE_INFO[modeOf(r)]?.icon || "→"} ${esc(r.to)}</span>${r.seat ? `<span class="mono">${esc(r.seat)}</span>` : ""}${r.note ? `<span class="muted mono">${esc(r.note)}</span>` : ""}
     ${r.error ? `<span class="tag warn" title="${esc(r.error)}">needs fixing</span>` : ""}<span class="sp"><button class="btn small" data-p="edit" type="button">Edit</button>${r.error ? "" : '<button class="btn small primary" data-p="add" type="button">Add</button>'}</span></div>`).join("")
     + (ok > 1 ? `<div class="row"><button class="btn primary" id="addAll" type="button">Add all ${ok}</button></div>` : "");
-  const aa = $("#addAll"); if (aa) aa.onclick = async () => { aa.disabled = true; for (let i = parsed.length - 1; i >= 0; i--) if (!parsed[i].error) await addParsed(i, true); toast("Flights added"); await reload(); };
+  const aa = $("#addAll"); if (aa) aa.onclick = async () => { aa.disabled = true; for (let i = parsed.length - 1; i >= 0; i--) if (!parsed[i].error) await addParsed(i, true); toast("Journeys added"); await reload(); };
 }
 async function addParsed(i, quiet) {
   const r = parsed[i];
