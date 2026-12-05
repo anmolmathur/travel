@@ -20,6 +20,12 @@ export function openDb(file) {
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
+    CREATE TABLE IF NOT EXISTS plans (
+      id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
     CREATE TABLE IF NOT EXISTS visa_photos (
       id TEXT PRIMARY KEY,
       mime TEXT NOT NULL,
@@ -42,6 +48,11 @@ export function openDb(file) {
     vPut: db.prepare(`INSERT INTO visas (id, data) VALUES (?, ?)
       ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
     vDel: db.prepare("DELETE FROM visas WHERE id = ?"),
+    plAll: db.prepare("SELECT id, data FROM plans"),
+    plGet: db.prepare("SELECT id, data FROM plans WHERE id = ?"),
+    plPut: db.prepare(`INSERT INTO plans (id, data) VALUES (?, ?)
+      ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
+    plDel: db.prepare("DELETE FROM plans WHERE id = ?"),
     phGet: db.prepare("SELECT mime, data FROM visa_photos WHERE id = ?"),
     phPut: db.prepare("INSERT INTO visa_photos (id, mime, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET mime = excluded.mime, data = excluded.data"),
     phDel: db.prepare("DELETE FROM visa_photos WHERE id = ?"),
@@ -72,6 +83,13 @@ export function openDb(file) {
       photo: id => { const r = q.phGet.get(id); return r ? { mime: r.mime, data: Buffer.from(r.data) } : null; },
       setPhoto: (id, mime, data) => q.phPut.run(id, mime, data),
       dropPhoto: id => q.phDel.run(id).changes > 0,
+    },
+    // Trip plans: ideas for future journeys and the route options suggested for them.
+    plans: {
+      list: () => q.plAll.all().map(row),
+      get: id => row(q.plGet.get(id)),
+      put(id, doc) { const { id: _drop, ...rest } = doc; q.plPut.run(id, JSON.stringify(rest)); return { id, ...rest }; },
+      del: id => q.plDel.run(id).changes > 0,
     },
     kvGet: k => { const r = q.kvGet.get(k); return r ? JSON.parse(r.value) : null; },
     kvPut: (k, v) => q.kvPut.run(k, JSON.stringify(v)),

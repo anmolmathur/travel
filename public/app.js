@@ -7,6 +7,7 @@ import { RAIL_CLASSES, RAIL_QUOTAS, BERTH_TYPES, STATIONS, parseIrctc, statusKin
 import { VISA_ZONES, VISA_ENTRIES, VISA_KINDS, visaStatus, visaFor, visaPlace, maskNo, byRecent } from "./lib/visa.js";
 import { createGlobe, GROUND_STYLE } from "./globe.js";
 import { createRoutes } from "./routes.js";
+import { createPlanner } from "./planner.js";
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -15,7 +16,7 @@ const fmt = n => Math.round(n).toLocaleString("en-US");
 const TODAY = todayISO();
 const INKS = ["#FF6F91", "#7CC4FF", "#F6C667", "#5FD6A8", "#A18CFF", "#FF8A5B"];
 
-let REF, LAND = null, globe, routesView = null, me = { canWrite: false, features: {} };
+let REF, LAND = null, globe, routesView = null, planner = null, me = { canWrite: false, features: {} };
 let VISAS = [];
 let flights = [], tripData = { trips: [], home: null }, FLAGS = new Map(), GROUPS = [], PEOPLE = [{ id: "me", name: "Me" }];
 const ui = { person: (() => { try { return localStorage.getItem("wander.person") || "me"; } catch { return "me"; } })(), tab: "overview", year: "all", airline: "all", showCancelled: false, q: "", status: "all", sort: "date", dir: -1, limit: 80, sel: null, editing: null, confirmDel: null, trip: null, replaying: false };
@@ -274,6 +275,13 @@ async function boot() {
     travellers: f => (PEOPLE.length < 2 ? [] : whoOf(f).map(id => ({ id, name: pName(id), color: pColor(id) }))),
     onPerson: pid => { if (pid !== ui.person) setPerson(pid); },
   });
+  planner = createPlanner($("#p-plan"), {
+    api, toast, esc, avatar, pName, ap, today: TODAY, land: topojson.feature(w110, w110.objects.countries),
+    me: () => me, people: () => PEOPLE, flights: () => flights, visas: () => VISAS, home: () => tripData.home,
+    countryName: c => countryName(REF, c), openModal, closeModal: () => ($("#modal").hidden = true), reload,
+    // "Add by hand": the Add form, with the trip and travellers filled in so the journey links to the plan
+    addByHand: p => { resetForm(); go("add"); $("#iTrip").value = p.title; renderWhoPick(p.travellers); if (p.depart) $("#iDate").value = p.depart; if (p.fromCode) $("#iFrom").value = p.fromCode; if (p.toCode) $("#iTo").value = p.toCode; formHints(); },
+  });
   fillLists();
   await reload();
   resetForm();
@@ -298,6 +306,7 @@ function render() {
   if (t === "trips") renderTrips();
   if (t === "journeys") renderJourneys();
   if (t === "routes") routesView?.render(); else routesView?.stop();
+  if (t === "plan") planner?.render();
   if (t === "insights") renderInsights();
   if (t === "logbook") renderTable();
   if (t === "review") renderReview();
@@ -1217,8 +1226,8 @@ async function replay() {
 
 /* ---------------- routing & wiring ---------------- */
 function go(tab, initial) {
-  if (!["overview", "routes", "journeys", "trips", "insights", "logbook", "visas", "review", "add"].includes(tab)) tab = "overview";
-  if ((tab === "add" && !me.canWrite) || (tab === "visas" && !me.features?.visas)) tab = "overview";
+  if (!["overview", "routes", "journeys", "plan", "trips", "insights", "logbook", "visas", "review", "add"].includes(tab)) tab = "overview";
+  if ((tab === "add" && !me.canWrite) || ((tab === "visas" || tab === "plan") && !me.features?.visas)) tab = "overview";
   ui.tab = tab; document.body.dataset.tab = tab;
   $$(".nav a").forEach(a => a.toggleAttribute("aria-current", a.dataset.tab === tab)); $$(".nav a[aria-current]").forEach(a => a.setAttribute("aria-current", "page"));
   $$(".panel").forEach(p => (p.hidden = p.id !== "p-" + tab));

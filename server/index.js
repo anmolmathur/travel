@@ -129,8 +129,18 @@ export function buildApp(env = process.env) {
     if (path === "/api/ai/settings" && method === "PUT") { needOwner(); return send(res, 200, service.setAISettings(await readJSON(req, 8192))); }
     if (path === "/api/ai/models" && method === "POST") { needOwner(); return send(res, 200, await service.aiModels(await readJSON(req, 8192))); }
     // Visas hold passport details: the signed-in owner only. Not agents (MCP), not public viewers.
-    const needVisaOwner = () => { if (who !== "owner") throw new InputError("Only the owner can see visas. Sign in first.", 401); };
+    const needVisaOwner = () => { if (who !== "owner") throw new InputError("Only the owner can see this. Sign in first.", 401); };
     const vm = path.match(/^\/api\/visas\/(v_[a-f0-9]{12})(\/photo)?$/);
+    // Trip plans are future travel: the signed-in owner only.
+    const pm = path.match(/^\/api\/plans\/(p_[a-f0-9]{12})(\/advise|\/bookings)?$/);
+    if (path === "/api/plans" && method === "GET") { needVisaOwner(); return send(res, 200, { plans: service.plans() }); }
+    if (path === "/api/plans" && method === "POST") { needVisaOwner(); return send(res, 201, service.createPlan(await readJSON(req, 16 * 1024))); }
+    if (pm && !pm[2] && method === "PUT") { needVisaOwner(); return send(res, 200, service.updatePlan(pm[1], await readJSON(req, 16 * 1024))); }
+    if (pm && !pm[2] && method === "DELETE") { needVisaOwner(); return send(res, 200, service.removePlan(pm[1])); }
+    if (pm && pm[2] === "/advise" && method === "POST") { needVisaOwner(); return send(res, 202, service.startPlanAdvice(pm[1], await readJSON(req, 4096))); }
+    if (pm && pm[2] === "/bookings" && method === "POST") { needVisaOwner(); return send(res, 201, service.addPlanBookings(pm[1], (await readJSON(req, 256 * 1024)).flights)); }
+    const pj = path.match(/^\/api\/plans\/advise\/([a-f0-9]{18})$/);
+    if (pj && method === "GET") { needVisaOwner(); return send(res, 200, service.jobStatus(pj[1], "That plan request has expired. Ask again.")); }
     if (path === "/api/visas" && method === "GET") { needVisaOwner(); return send(res, 200, { visas: service.visas() }); }
     if (path === "/api/visas/export.xlsx" && method === "GET") {
       needVisaOwner(); const file = service.visasXlsx();

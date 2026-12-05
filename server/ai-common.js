@@ -95,6 +95,33 @@ If the image is not a visa, return {"error":"what the image shows instead"}.` },
       return generate({ parts, temperature: 0, quick: true, ...(budgetMs ? { budgetMs } : {}) });
     },
 
+    /** Ways to make a future trip: route options with legs between real airports, for the owner to check and book. */
+    async plan({ request, today, home, history, places, search, budgetMs }) {
+      const out = await generate({
+        temperature: 0.3, ...(budgetMs ? { budgetMs } : {}),
+        system: "You are a careful travel planner for an Indian family. You suggest how to get somewhere, not live fares: never invent flight numbers, exact departure times or exact prices. Name airlines or trains only when you are confident they serve that route. Use the web search snippets when given; prefer them over memory for which airlines fly a route now. Prices are rough ranges in Indian rupees per person and must be described as estimates.",
+        parts: [{ text: `Today is ${today}. Plan this trip and return JSON only.
+REQUEST: ${JSON.stringify(request)}
+HOME: ${home}
+THE TRAVELLER'S HISTORY: ${history}
+KNOWN AIRPORTS FOR THE PLACES NAMED: ${JSON.stringify(places)}
+${search?.length ? `WEB SEARCH SNIPPETS (may be out of date):\n${search.map((r, i) => `${i + 1}. [${r.site}] ${r.title}: ${r.snippet}`).join("\n")}` : "No web search results."}
+
+Return:
+{"summary":"2-3 sentences: the best way to make this trip and why",
+ "options":[{"title":"short name, e.g. Direct on Air India","why":"one sentence","bestFor":"balanced|cheapest|fastest|comfort",
+   "legs":[{"mode":"air|train|bus|car|ferry","from":"IATA airport code","to":"IATA airport code (for ground legs, the nearest airport code of each city)",
+     "carriers":["airlines or trains that serve it"],"duration":"H:MM typical","frequency":"e.g. 3 daily, or daily","notes":"terminal change, overnight, visa transit, etc."}],
+   "totalTime":"H:MM door to door, including connections","priceBand":"e.g. ₹18,000–26,000 pp economy (estimate)","pros":["..."],"cons":["..."]}],
+ "tips":["3-6 practical tips: when to book, best days, baggage, visas or transit visas, airport transfers"],
+ "bestTime":"one line on the best time to go, if relevant"}
+Rules: 2-4 options, the most sensible first, covering the request's priority (${request.priority}) and allowed modes (${request.modes.join(", ")}).
+Include ground legs (train/bus/car/ferry) only if those modes are allowed. Each leg starts where the previous one ended. Use only real IATA codes.
+If the place is ambiguous, plan for the most likely one and say so in the summary.` }],
+      });
+      return out && typeof out === "object" && !Array.isArray(out) ? out : { options: asArray(out) };
+    },
+
     /** A short answer from web-search snippets (e.g. a train's running status), with sources. */
     async digest({ question, results, now }) {
       const text = await generate({
