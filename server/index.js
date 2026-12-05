@@ -167,6 +167,10 @@ export function buildApp(env = process.env) {
     if (path === "/api/search/test" && method === "POST") { needOwner(); const b = await readJSON(req, 4096); return send(res, 200, await service.webSearch("indian railways", b.url)); }
     if (path === "/api/ai/digest" && method === "POST") { needWrite(); return send(res, 200, await service.aiDigest(await readJSON(req, 64 * 1024))); }
     if (path === "/api/ai/status") { if (who !== "owner" && who !== "agent") throw new InputError("Sign in first.", 401); return send(res, 200, await service.aiStatus()); }
+    // Smart add starts a read and polls for it (PDFs can take longer than a proxy waits for one request).
+    if (path === "/api/ai/extract/start" && method === "POST") { needWrite(); return send(res, 202, service.startExtract(await readJSON(req, 12 * 1024 * 1024))); }
+    const xj = path.match(/^\/api\/ai\/extract\/([a-f0-9]{18})$/);
+    if (xj && method === "GET") { needWrite(); return send(res, 200, service.extractJob(xj[1])); }
     if (path === "/api/ai/extract" && method === "POST") { needWrite(); return send(res, 200, { flights: await service.aiExtract(await readJSON(req, 12 * 1024 * 1024)) }); }
     if (path === "/api/ai/ask" && method === "POST") { needRead(); if (who === "public") throw new InputError("Sign in to ask questions.", 401); return send(res, 200, { answer: await service.aiAsk((await readJSON(req)).question) }); }
     if (path === "/api/ai/story" && method === "POST") { needRead(); if (who === "public") throw new InputError("Sign in to write a recap.", 401); return send(res, 200, await service.aiStory((await readJSON(req)).year)); }

@@ -400,6 +400,7 @@ body:not([data-tab="overview"]) .scroll-cue{display:none}
 
 /* train tickets on the Add form */
 .form:not(.mode-train) .train-only,.form.mode-train .not-train{display:none!important}
+.form.rail-intl .in-only,.form:not(.rail-intl) .intl-only{display:none!important}
 .check{display:inline-flex;align-items:center;gap:8px;height:40px;font-size:14px;color:var(--ink-2);cursor:pointer}
 .check input{width:18px;height:18px;accent-color:var(--rose)}
 .sms{margin:0 0 14px;border:1px dashed var(--line-2);border-radius:12px;padding:10px 12px;background:var(--bg-2)}

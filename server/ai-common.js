@@ -53,13 +53,13 @@ export function withPrompts(core) {
     listModels: () => core.listModels(),
     status,
     /** Pull flight segments out of booking text and/or a ticket image or PDF. */
-    async extract({ text, image, today }) {
+    async extract({ text, image, today, budgetMs }) {
       const parts = [{ text: `You extract travel segments (flights, and any train, car, bus or ferry legs) from travel bookings, e-tickets, itineraries and boarding passes: airline tickets, train tickets (e.g. IRCTC e-tickets, Eurail, Trenitalia), bus tickets (e.g. redBus), ferry tickets, and car rentals, cab or chauffeur bookings and self-drive road trips.
 Today is ${today}.
 Return a JSON array. Each item:
 {"mode":"air|train|car|bus|ferry","date":"YYYY-MM-DD","time":"HH:MM local departure or empty","from":"IATA airport code","to":"IATA airport code",
  "pnr":"booking reference / PNR (10 digits for Indian Railways) or empty",
- "rail":"train legs only, else omit: {\"trainName\":\"\",\"cls\":\"1A|2A|3A|3E|EC|CC|SL|2S\",\"quota\":\"GN|TQ|PT|LD|SS\",\"fromStn\":\"station code e.g. BCT\",\"toStn\":\"station code e.g. NDLS\",\"arr\":\"HH:MM\",\"status\":\"CNF|RAC n|WL n\",\"passengers\":[{\"coach\":\"B4\",\"berth\":\"34\",\"berthType\":\"LB|MB|UB|SL|SU|WS|MS|AS\",\"status\":\"CNF\"}]}",
+ "rail":"train legs only, else omit. Indian Railways: {\"trainName\":\"\",\"cls\":\"1A|2A|3A|3E|EC|CC|SL|2S\",\"quota\":\"GN|TQ|PT|LD|SS\",\"fromStn\":\"station code e.g. BCT\",\"toStn\":\"station code e.g. NDLS\",\"arr\":\"HH:MM\",\"status\":\"CNF|RAC n|WL n\",\"passengers\":[{\"coach\":\"B4\",\"berth\":\"34\",\"berthType\":\"LB|MB|UB|SL|SU|WS|MS|AS\",\"status\":\"CNF\"}]}; any other country: {\"intl\":true,\"trainName\":\"e.g. AVLO, Frecciarossa\",\"fare\":\"fare or class as printed, e.g. Básica, 2nd class\",\"fromName\":\"departure station name, e.g. Madrid Puerta de Atocha\",\"toName\":\"arrival station name\",\"arr\":\"HH:MM\",\"passengers\":[{\"coach\":\"8\",\"berth\":\"seat, e.g. 10D\"}]}",
  "operator":"for train/car/bus/ferry legs, the operator (e.g. Trenitalia), else empty",
  "flight":"airline IATA code + number, no space, e.g. 6E5297","seat":"e.g. 27C or empty","seatType":"window|middle|aisle or empty",
  "cabin":"economy|premium|business|first","aircraft":"IATA aircraft type code like 32N or 77W if stated, else empty",
@@ -72,7 +72,7 @@ If a year is missing, use the next occurrence on or after today for bookings, el
 Never invent segments. If there are none, return [].
 ${text ? `\nBOOKING TEXT:\n"""\n${String(text).slice(0, 20000)}\n"""` : ""}` }];
       if (image) parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
-      return asArray(await generate({ parts, temperature: 0.1 }));
+      return asArray(await generate({ parts, temperature: 0.1, ...(budgetMs ? { budgetMs } : {}) }));
     },
 
     /** Read the details off a photographed visa page (sticker, stamp or printed e-visa). */

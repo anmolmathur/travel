@@ -4,6 +4,7 @@ import {
   validate, DEFUNCT, CABINS, REASONS, MONTHS, todayISO, dayDiff, MODES, MODE_INFO, modeOf, isAir, legName, legKm,
 } from "./lib/core.js";
 import { RAIL_CLASSES, RAIL_QUOTAS, BERTH_TYPES, STATIONS, parseIrctc, statusKind, legLinks } from "./lib/rail.js";
+import { resolvePlace } from "./lib/plan.js";
 import { VISA_ZONES, VISA_ENTRIES, VISA_KINDS, visaStatus, visaFor, visaPlace, maskNo, byRecent } from "./lib/visa.js";
 import { createGlobe, GROUND_STYLE } from "./globe.js";
 import { createRoutes } from "./routes.js";
@@ -507,22 +508,22 @@ function renderJourneys() {
   if (!list.length) { el.innerHTML = `<div class="empty"><h2>No journeys coming up</h2><p>Add a flight or train with a future date and it appears here as a ticket, with your PNR, coach and berth, and quick links for status.</p></div>`; return; }
   const stnName = (code, apc) => STATIONS[code]?.[0] || ap(apc)?.city || "";
   const card = f => {
-    const mode = modeOf(f), r = f.rail || {}, train = mode === "train";
-    const head = train ? `🚆 ${esc(f.flight || "Train")}` : isAir(f) ? `✈ ${esc(fnPretty(f) || "Flight")}` : `${MODE_INFO[mode].icon} ${esc(legName(f))}`;
+    const mode = modeOf(f), r = f.rail || {}, intl = mode === "train" && intlRail(f), train = mode === "train" && !intl;
+    const head = mode === "train" ? `🚆 ${esc([intl && f.operator, f.flight].filter(Boolean).join(" ") || "Train")}` : isAir(f) ? `✈ ${esc(fnPretty(f) || "Flight")}` : `${MODE_INFO[mode].icon} ${esc(legName(f))}`;
     const from = train && r.fromStn ? r.fromStn : f.from, to = train && r.toStn ? r.toStn : f.to;
     const kind = statusKind(r.status);
     const pax = (r.passengers || []).map((p, i) => `<div class="jp">${avatar(p.who || whoOf(f)[i] || "me", true)}<span>${esc(pName(p.who || whoOf(f)[i] || "me"))}</span>
-      <b class="berth">${esc([p.coach, p.berth].filter(Boolean).join(" · ") || "—")}</b><small>${esc(BERTH_TYPES[p.berthType] || "")}</small>${p.status ? `<span class="chip ${statusKind(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("");
-    const links = legLinks({ ...f, mode }).map(l => l.q && me.features?.search
+      <b class="berth">${esc(intl ? [p.coach && `Coach ${p.coach}`, p.berth && `Seat ${p.berth}`].filter(Boolean).join(" · ") || "—" : [p.coach, p.berth].filter(Boolean).join(" · ") || "—")}</b><small>${esc(BERTH_TYPES[p.berthType] || "")}</small>${p.status ? `<span class="chip ${statusKind(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("");
+    const links = legLinks({ ...f, mode, rail: intl ? { ...r, intl: true } : f.rail }).map(l => l.q && me.features?.search
       ? `<button class="btn small ghost" type="button" data-search="${esc(l.q)}" data-label="${esc(l.label)}">🔎 ${esc(l.label)}</button>`
       : `<a class="btn small${l.official ? "" : " ghost"}" href="${esc(l.href)}" ${/^https?:/.test(l.href) ? 'target="_blank" rel="noopener"' : ""} title="${esc(l.note || (l.official ? "Official Indian Railways site" : ""))}"${l.copy ? ` data-copy="${esc(l.copy)}"` : ""}>${esc(l.label)}</a>`).join("");
     return `<article class="jcard${nextJourney() === f ? " next" : ""}" data-id="${esc(f.id)}">
       <div class="jtop"><span class="jmode">${head}</span><span class="jwhen">${untilText(f)}</span></div>
       ${r.trainName ? `<h3>${esc(r.trainName)}</h3>` : ""}
-      <div class="jroute"><div><b>${esc(from)}</b><small>${esc(stnName(from, f.from))}</small><span>${esc(f.time || "")}</span></div><i>${isAir(f) ? "✈" : MODE_INFO[mode].icon}</i>
-        <div><b>${esc(to)}</b><small>${esc(stnName(to, f.to))}</small><span>${esc(r.arr ? r.arr + (r.arrDay ? ` +${r.arrDay}` : "") : "")}</span></div></div>
-      <div class="jmeta">${r.status ? `<span class="chip ${kind}">${esc(r.status)}</span>` : ""}${r.cls ? `<span>${esc(r.cls)} · ${esc(RAIL_CLASSES[r.cls])}</span>` : ""}${r.quota && r.quota !== "GN" ? `<span>${esc(RAIL_QUOTAS[r.quota])}</span>` : ""}
-        ${train ? `<span>${r.chart ? "Chart prepared" : "Chart not prepared yet"}</span>` : ""}${r.platform ? `<span>Platform <b>${esc(r.platform)}</b></span>` : ""}${!train && f.seat ? `<span>Seat <b>${esc(f.seat)}</b></span>` : ""}
+      <div class="jroute"><div><b>${esc(from)}</b><small>${esc(intl ? r.fromName || ap(f.from)?.city || "" : stnName(from, f.from))}</small><span>${esc(f.time || "")}</span></div><i>${isAir(f) ? "✈" : MODE_INFO[mode].icon}</i>
+        <div><b>${esc(to)}</b><small>${esc(intl ? r.toName || ap(f.to)?.city || "" : stnName(to, f.to))}</small><span>${esc(r.arr ? r.arr + (r.arrDay ? ` +${r.arrDay}` : "") : "")}</span></div></div>
+      <div class="jmeta">${r.status ? `<span class="chip ${kind}">${esc(r.status)}</span>` : ""}${r.cls ? `<span>${esc(r.cls)} · ${esc(RAIL_CLASSES[r.cls])}</span>` : ""}${r.fare ? `<span>${esc(r.fare)}</span>` : ""}${r.quota && r.quota !== "GN" ? `<span>${esc(RAIL_QUOTAS[r.quota])}</span>` : ""}
+        ${train ? `<span>${r.chart ? "Chart prepared" : "Chart not prepared yet"}</span>` : ""}${r.platform ? `<span>Platform <b>${esc(r.platform)}</b></span>` : ""}${!train && !intl && f.seat ? `<span>Seat <b>${esc(f.seat)}</b></span>` : ""}
         ${r.updatedAt ? `<span class="muted">updated ${esc(new Date(r.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span>` : ""}</div>
       ${train && f.pnr ? chanceBlock(r.prediction) : ""}
       ${visaChips(f)}
@@ -695,20 +696,24 @@ async function onVisasClick(e) {
  * Read a visa photo on the server. The read runs as a job that this polls every 2 seconds, so a slow AI answer never
  * holds one request open long enough for Cloudflare or the phone to cut it off. A brief network drop is retried.
  */
-async function readVisaPhoto(source, onTick) {
-  const { job } = await api("/api/visas/read/start", { method: "POST", body: JSON.stringify(source) });
+/** Start a slow server job and poll it every 2 s, so no single request has to outlast a proxy's timeout. */
+async function pollJob(startPath, body, statusPath, onTick, tooLong) {
+  const { job } = await api(startPath, { method: "POST", body: JSON.stringify(body) });
   const t0 = Date.now();
   let misses = 0;
   while (Date.now() - t0 < 200_000) {
     await new Promise(r => setTimeout(r, 2000));
     let j;
-    try { j = await api(`/api/visas/read/${job}`); misses = 0; }
+    try { j = await api(statusPath + job); misses = 0; }
     catch (e) { if (e.status === 404 || ++misses > 4) throw e; continue; }
     if (j.state === "done") return j;
     if (j.state === "failed") throw Object.assign(new Error(j.error), { status: j.status });
     onTick?.(j.seconds);
   }
-  throw new Error("Reading the photo took too long. Try again, or fill the fields in yourself.");
+  throw new Error(tooLong);
+}
+async function readVisaPhoto(source, onTick) {
+  return pollJob("/api/visas/read/start", source, "/api/visas/read/", onTick, "Reading the photo took too long. Try again, or fill the fields in yourself.");
 }
 /** Add or edit a visa: photograph the page, let the AI fill the form, check it, save. */
 function openVisaForm(v = null, { autoRead = false } = {}) {
@@ -1019,16 +1024,19 @@ function paxVals() {
   return $$("#iPax .paxrow").map(r => ({ who: r.dataset.who, coach: r.querySelector("[data-k=coach]").value, berth: r.querySelector("[data-k=berth]").value, berthType: r.querySelector("[data-k=berthType]").value, status: r.querySelector("[data-k=status]").value }))
     .filter(p => p.coach || p.berth || p.berthType || p.status);
 }
+/** A train outside India: marked on the leg, or (older legs) one that starts outside India. */
+function intlRail(f) { return Boolean(f.rail?.intl) || Boolean(f.from && ap(f.from) && ap(f.from).cc !== "IN"); }
 function renderPax(values) {
   const keep = values || Object.fromEntries(paxVals().map(p => [p.who, p]));
+  const intl = $("#iRailway").value === "intl";
   const who = $$("#iWho input:checked").map(i => i.value);
   const types = `<option value="">Type</option>` + Object.entries(BERTH_TYPES).map(([c, n]) => `<option value="${c}">${c} · ${n}</option>`).join("");
   $("#iPax").innerHTML = who.map(id => { const p = keep[id] || {};
     return `<div class="paxrow" data-who="${esc(id)}">${avatar(id, true)}<span class="pn">${esc(pName(id))}</span>
       <input data-k="coach" placeholder="Coach B4" value="${esc(p.coach || "")}" maxlength="5" autocapitalize="characters" aria-label="Coach for ${esc(pName(id))}">
-      <input data-k="berth" placeholder="Berth 34" value="${esc(p.berth || "")}" maxlength="4" inputmode="numeric" aria-label="Berth for ${esc(pName(id))}">
+      <input data-k="berth" placeholder="${intl ? "Seat 10D" : "Berth 34"}" value="${esc(p.berth || "")}" maxlength="4"${intl ? "" : ' inputmode="numeric"'} aria-label="Berth for ${esc(pName(id))}">
       <select data-k="berthType" aria-label="Berth type for ${esc(pName(id))}">${types}</select>
-      <input data-k="status" placeholder="CNF / WL 12" value="${esc(p.status || "")}" maxlength="20" autocapitalize="characters" aria-label="Status for ${esc(pName(id))}"></div>`; }).join("") || '<span class="muted">Tick who travelled above.</span>';
+      <input data-k="status" class="in-only" placeholder="CNF / WL 12" value="${esc(p.status || "")}" maxlength="20" autocapitalize="characters" aria-label="Status for ${esc(pName(id))}"></div>`; }).join("") || '<span class="muted">Tick who travelled above.</span>';
   $$("#iPax .paxrow").forEach(r => { r.querySelector("[data-k=berthType]").value = keep[r.dataset.who]?.berthType || ""; });
 }
 function readSms() {
@@ -1058,24 +1066,42 @@ function fillFilters() {
 function formVals() {
   const v = id => $(id).value.trim();
   const mode = v("#iMode") || "air", ground = mode !== "air";
-  const rail = mode === "train" ? { trainName: v("#iTrainName"), cls: v("#iCls"), quota: v("#iQuota"), fromStn: v("#iFromStn"), toStn: v("#iToStn"), arr: v("#iArr"), arrDay: v("#iArrDay"),
-    platform: v("#iPlatform"), status: v("#iRailStatus"), chart: $("#iChart").checked, passengers: paxVals() } : undefined;
+  const intl = $("#iRailway").value === "intl";
+  const rail = mode !== "train" ? undefined : intl
+    ? { intl: true, trainName: v("#iTrainName"), fare: v("#iFare"), fromName: v("#iFromStn"), toName: v("#iToStn"), arr: v("#iArr"), arrDay: v("#iArrDay"), platform: v("#iPlatform"),
+      passengers: paxVals().map(({ status, ...p }) => p) }
+    : { trainName: v("#iTrainName"), cls: v("#iCls"), quota: v("#iQuota"), fromStn: v("#iFromStn"), toStn: v("#iToStn"), arr: v("#iArr"), arrDay: v("#iArrDay"),
+      platform: v("#iPlatform"), status: v("#iRailStatus"), chart: $("#iChart").checked, passengers: paxVals() };
+  // A train's duration from its departure and arrival times, when they're known and no duration was typed.
+  let duration = v("#iDur");
+  if (!duration && mode === "train" && /^\d\d:\d\d$/.test(v("#iTime")) && /^\d\d:\d\d$/.test(v("#iArr"))) {
+    const mins = s => +s.slice(0, 2) * 60 + +s.slice(3);
+    let d = mins(v("#iArr")) - mins(v("#iTime")) + (+v("#iArrDay") || 0) * 1440;
+    if (d <= 0 && !+v("#iArrDay")) d += 1440;
+    if (d > 0 && d < 4 * 1440) duration = `${Math.floor(d / 60)}:${String(d % 60).padStart(2, "0")}`;
+  }
   return { mode, operator: ground ? v("#iOperator") : "", distanceKm: ground && +v("#iDist") > 0 ? +v("#iDist") : undefined, pnr: v("#iPnr"), rail,
     date: v("#iDate"), time: v("#iTime"), flight: v("#iFlight").replace(/\s+/g, "").toUpperCase(), from: v("#iFrom").slice(0, 3).toUpperCase(), to: v("#iTo").slice(0, 3).toUpperCase(),
-    duration: v("#iDur"), aircraft: v("#iAircraft").toUpperCase(), seat: v("#iSeat").toUpperCase(), seatType: v("#iSeatType"), cabin: v("#iCabin"), reason: v("#iReason"),
+    duration, aircraft: v("#iAircraft").toUpperCase(), seat: v("#iSeat").toUpperCase(), seatType: v("#iSeatType"), cabin: v("#iCabin"), reason: v("#iReason"),
     registration: v("#iReg").toUpperCase(), trip: v("#iTrip"), note: v("#iNote"), travellers: $$("#iWho input:checked").map(i => i.value) };
 }
 function setFormMode(mode) {
   const ground = mode !== "air", m = MODE_INFO[mode];
   $("#form").classList.toggle("ground", ground);
   MODES.forEach(x => $("#form").classList.toggle(`mode-${x}`, x === mode));
-  $("#lPnr").textContent = mode === "train" ? "PNR" : mode === "air" ? "PNR / booking ref" : "Booking ref";
-  $("#iPnr").placeholder = mode === "train" ? "10 digits" : "6-character code";
+  const india = mode === "train" && $("#iRailway").value !== "intl";
+  $("#form").classList.toggle("rail-intl", mode === "train" && !india);
+  $("#lPnr").textContent = india ? "PNR" : mode === "air" ? "PNR / booking ref" : "Booking ref";
+  $("#iPnr").placeholder = india ? "10 digits" : "6-character code";
+  $("#iFromStn").placeholder = india ? "BCT" : "Madrid Puerta de Atocha"; $("#iToStn").placeholder = india ? "NDLS" : "Sevilla Santa Justa";
+  $("#iFromStn").autocapitalize = $("#iToStn").autocapitalize = india ? "characters" : "words";
+  $("#iTrainName").placeholder = india ? "Mumbai Rajdhani" : "AVLO, Frecciarossa, Shinkansen Nozomi…";
+  $("#lPax").textContent = india ? "Coach and berth" : "Coach and seat";
   if (mode === "train" && !$("#iPax").children.length) renderPax();
   $$("#iModes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
   $("#iMode").value = mode;
   $("#lFlight").textContent = ground ? (mode === "car" ? "Reference (optional)" : `${m.label} number (optional)`) : "Flight number";
-  $("#iFlight").placeholder = ground ? (mode === "train" ? "12951" : "") : "6E 5297";
+  $("#iFlight").placeholder = ground ? (mode === "train" ? (india ? "12951" : "02156") : "") : "6E 5297";
   $("#lWho").textContent = ground ? "Who travelled" : "Who flew";
   if (!ui.editing) { $("#formTitle").textContent = ground ? `Log a ${m.label.toLowerCase()} journey` : "Log a flight"; $("#saveBtn").textContent = ground ? "Save journey" : "Save flight"; }
   formHints();
@@ -1092,13 +1118,26 @@ function formHints() {
   $("#hFlight").textContent = fh;
   if (prev && !f.from && !f.to && !ui.editing) { $("#iFrom").value = prev.from; $("#iTo").value = prev.to; if (!f.aircraft && prev.aircraft) $("#iAircraft").value = prev.aircraft; if (!f.duration && prev.duration) $("#iDur").value = prev.duration; return formHints(); }
   const km = a && b ? (f.distanceKm || legKm(a, b, f.mode)) : 0;
-  $("#hDur").textContent = a && b ? `${ground && !f.distanceKm ? "≈ " : ""}${fmt(km)} km · about ${hm(estDur(km, f.mode))}` : "";
-  const stn = id => { const c = $(id).value.trim().toUpperCase(); return c ? (STATIONS[c] ? `${STATIONS[c][0]} (${STATIONS[c][1]})` : "Station not in Wander's list: pick the city airport above") : ""; };
-  $("#hFromStn").textContent = stn("#iFromStn"); $("#hToStn").textContent = stn("#iToStn");
+  $("#hDur").textContent = a && b ? `${ground && !f.distanceKm ? "≈ " : ""}${fmt(km)} km · ${f.duration && !$("#iDur").value.trim() ? `${f.duration} from the times` : `about ${hm(estDur(km, f.mode))}`}` : "";
+  const intl = $("#iRailway").value === "intl";
+  const stn = (id, apt) => {
+    if (intl) {
+      if (!$(id).value.trim()) return "";
+      const p = stationPlace($(id).value), a = ap(apt);
+      return a ? `On the map as ${a.city || a.name} (${apt})` : p ? `Near ${p.city} (${p.code}) for the map` : "Pick the city in From / To below for the map";
+    }
+    const c = $(id).value.trim().toUpperCase(); return c ? (STATIONS[c] ? `${STATIONS[c][0]} (${STATIONS[c][1]})` : "Not an Indian station code. For a train abroad, choose Another country under Railway") : ""; };
+  $("#hFromStn").textContent = stn("#iFromStn", f.from); $("#hToStn").textContent = stn("#iToStn", f.to);
   const pnr = $("#iPnr").value.replace(/\s/g, "");
-  $("#hPnr").textContent = f.mode === "train" && pnr && !/^\d{10}$/.test(pnr) ? "An Indian Railways PNR has 10 digits" : "";
+  $("#hPnr").textContent = f.mode === "train" && !intl && pnr && !/^\d{10}$/.test(pnr) ? "An Indian Railways PNR has 10 digits (a train abroad: choose Another country under Railway)" : "";
   $("#hDist").textContent = ground && a && b && !f.distanceKm ? `Blank: estimated as ${fmt(legKm(a, b, f.mode))} km (straight line + 20%)` : "";
   $("#hAircraft").textContent = f.aircraft ? planeName(REF, f.aircraft) : "";
+}
+/** "Madrid Puerta de Atocha" -> Madrid's airport: tries the whole name, then shorter starts of it ("Madrid Puerta", "Madrid"). */
+function stationPlace(name) {
+  const words = String(name || "").replace(/[.,()]/g, " ").trim().split(/\s+/).filter(Boolean);
+  for (let n = Math.min(words.length, 4); n >= 1; n--) { const p = resolvePlace(words.slice(0, n).join(" "), REF); if (p && (n > 1 || words[0].length > 3)) return p; }
+  return null;
 }
 function resetForm() { $("#form").reset(); ui.editing = null; $("#formErr").textContent = ""; $("#iDate").value = TODAY; $("#iPax").innerHTML = ""; $("#smsNote").textContent = "Read on this device. Nothing is sent anywhere, and it works offline."; renderWhoPick(defaultWho()); setFormMode("air"); }
 function loadForm(f) {
@@ -1108,8 +1147,9 @@ function loadForm(f) {
   const mode = modeOf(f); set("#iOperator", f.operator); set("#iDist", mode !== "air" && f.distanceKm ? f.distanceKm : "");
   set("#iDate", f.date); set("#iTime", f.time); set("#iFlight", fnPretty(f)); set("#iFrom", f.from); set("#iTo", f.to); set("#iDur", f.duration); set("#iAircraft", f.aircraft); set("#iSeat", f.seat);
   set("#iSeatType", f.seatType); set("#iCabin", f.cabin || "economy"); set("#iReason", f.reason || "leisure"); set("#iReg", f.registration); set("#iTrip", f.trip); set("#iNote", f.note);
-  set("#iPnr", f.pnr); const r = f.rail || {};
-  set("#iTrainName", r.trainName); set("#iCls", r.cls); set("#iQuota", r.quota); set("#iFromStn", r.fromStn); set("#iToStn", r.toStn); set("#iArr", r.arr); $("#iArrDay").value = String(r.arrDay || 0);
+  set("#iPnr", f.pnr); const r = f.rail || {}, intl = mode === "train" && intlRail(f);
+  $("#iRailway").value = intl ? "intl" : "in"; set("#iFare", r.fare);
+  set("#iTrainName", r.trainName); set("#iCls", r.cls); set("#iQuota", r.quota); set("#iFromStn", intl ? r.fromName || r.fromStn : r.fromStn); set("#iToStn", intl ? r.toName || r.toStn : r.toStn); set("#iArr", r.arr); $("#iArrDay").value = String(r.arrDay || 0);
   set("#iPlatform", r.platform); set("#iRailStatus", r.status); $("#iChart").checked = !!r.chart;
   renderWhoPick(Array.isArray(f.travellers) ? f.travellers : defaultWho());
   renderPax(Object.fromEntries((r.passengers || []).map((p, i) => [p.who || (f.travellers || ["me"])[i], p])));
@@ -1170,7 +1210,7 @@ async function smartGo() {
   if (!text && !smartImage) { st.textContent = "Paste booking text, or add a PDF or image first."; return; }
   st.textContent = "Reading your booking…"; $("#smartGo").disabled = true;
   try {
-    const { flights: rows } = await api("/api/ai/extract", { method: "POST", body: JSON.stringify({ text, image: smartImage }) });
+    const { flights: rows } = await pollJob("/api/ai/extract/start", { text, image: smartImage }, "/api/ai/extract/", sec => { st.textContent = `Reading your booking… ${sec} s (PDFs can take up to a minute)`; }, "Reading the booking took too long. Try again, or paste the ticket text.");
     parsed = rows; st.textContent = rows.length ? `Found ${rows.length} ${rows.length > 1 ? "journeys" : "journey"}${legKinds(rows)}. Check them, then add.` : "No flights, trains, buses, ferries or drives found in that.";
   } catch (e) { st.textContent = e.message; }
   $("#smartGo").disabled = false; renderParsed();
@@ -1327,15 +1367,16 @@ function wire() {
     const kb = e.target.closest("[data-kind]"); if (kb) { ui.tripKind = kb.dataset.kind; renderTrips(); return; } const s = e.target.closest("[data-story]"); if (s) { story(s.dataset.story); return; } const t = e.target.closest("[data-trip]"); if (t) selectTrip(t.dataset.trip); };
   $("#p-trips").onkeydown = e => { if (e.key === "Enter") { const t = e.target.closest("[data-trip]"); if (t) selectTrip(t.dataset.trip); } };
   $("#form").addEventListener("submit", saveForm);
-  ["#iFlight", "#iFrom", "#iTo", "#iAircraft", "#iDur", "#iDist", "#iPnr"].forEach(id => $(id).addEventListener("input", formHints));
+  ["#iFlight", "#iFrom", "#iTo", "#iAircraft", "#iDur", "#iDist", "#iPnr", "#iTime", "#iArr", "#iArrDay"].forEach(id => $(id).addEventListener("input", formHints));
   // A known station code fills in its city's airport, unless one was already chosen.
   [["#iFromStn", "#iFrom"], ["#iToStn", "#iTo"]].forEach(([stn, apt]) => $(stn).addEventListener("input", () => {
-    const st = STATIONS[$(stn).value.trim().toUpperCase()];
-    if (st && (!$(apt).value || $(apt).dataset.auto === "1")) { $(apt).value = st[1]; $(apt).dataset.auto = "1"; }
+    const code = $("#iRailway").value === "intl" ? stationPlace($(stn).value)?.code : STATIONS[$(stn).value.trim().toUpperCase()]?.[1];
+    if (code && (!$(apt).value || $(apt).dataset.auto === "1")) { $(apt).value = code; $(apt).dataset.auto = "1"; }
     formHints();
   }));
   ["#iFrom", "#iTo"].forEach(id => $(id).addEventListener("input", () => { $(id).dataset.auto = ""; }));
   $("#iWho").addEventListener("change", () => { if ($("#iMode").value === "train") renderPax(); });
+  $("#iRailway").addEventListener("change", () => { renderPax(); setFormMode($("#iMode").value); });
   $("#smsGo").onclick = readSms;
   $$("#iModes button").forEach(b => (b.onclick = () => setFormMode(b.dataset.mode)));
   $("#resetBtn").onclick = resetForm; $("#lookupBtn").onclick = lookup;
