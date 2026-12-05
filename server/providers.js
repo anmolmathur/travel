@@ -23,7 +23,10 @@ export function createOpenAI({ apiKey, model, smartModel, baseUrl, fetchImpl = f
   }
 
   const toContent = parts => {
-    const out = parts.map(p => p.inlineData ? { type: "image_url", image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } } : { type: "text", text: p.text });
+    // a PDF goes as a file part (OpenAI's chat API reads PDFs); images as image_url
+    const out = parts.map(p => !p.inlineData ? { type: "text", text: p.text }
+      : p.inlineData.mimeType === "application/pdf" ? { type: "file", file: { filename: "booking.pdf", file_data: `data:application/pdf;base64,${p.inlineData.data}` } }
+      : { type: "image_url", image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } });
     return out.length === 1 && out[0].type === "text" ? out[0].text : out;
   };
 
@@ -82,7 +85,8 @@ export function createAnthropic({ apiKey, model, smartModel, fetchImpl = fetch }
     const m = chosen[useSmart ? "smart" : "fast"];
     const deadline = Date.now() + budgetMs;
     const content = [
-      ...parts.filter(p => p.inlineData).map(p => ({ type: "image", source: { type: "base64", media_type: p.inlineData.mimeType, data: p.inlineData.data } })),
+      // PDFs as document blocks (Claude reads their text and pages), images as image blocks
+      ...parts.filter(p => p.inlineData).map(p => ({ type: p.inlineData.mimeType === "application/pdf" ? "document" : "image", source: { type: "base64", media_type: p.inlineData.mimeType, data: p.inlineData.data } })),
       ...parts.filter(p => !p.inlineData).map(p => ({ type: "text", text: p.text })),
     ];
     const sys = [system, json ? JSON_ONLY : ""].filter(Boolean).join("\n");

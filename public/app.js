@@ -1167,20 +1167,28 @@ async function shrink(file, max = 1800) {
 }
 async function smartGo() {
   const text = $("#smartText").value.trim(), st = $("#smartStatus");
-  if (!text && !smartImage) { st.textContent = "Paste booking text or add an image first."; return; }
+  if (!text && !smartImage) { st.textContent = "Paste booking text, or add a PDF or image first."; return; }
   st.textContent = "Reading your booking…"; $("#smartGo").disabled = true;
   try {
     const { flights: rows } = await api("/api/ai/extract", { method: "POST", body: JSON.stringify({ text, image: smartImage }) });
-    parsed = rows; st.textContent = rows.length ? `Found ${rows.length} flight${rows.length > 1 ? "s" : ""}. Check them, then add.` : "No flights found in that.";
+    parsed = rows; st.textContent = rows.length ? `Found ${rows.length} ${rows.length > 1 ? "journeys" : "journey"}${legKinds(rows)}. Check them, then add.` : "No flights, trains, buses, ferries or drives found in that.";
   } catch (e) { st.textContent = e.message; }
   $("#smartGo").disabled = false; renderParsed();
+}
+/** " (1 flight, 2 trains)" when a booking mixes modes; "" when every leg is a flight. */
+function legKinds(rows) {
+  const n = rows.reduce((m, r) => m.set(modeOf(r), (m.get(modeOf(r)) || 0) + 1), new Map());
+  if (n.size === 1 && n.has("air")) return "";
+  const word = { air: "flight", train: "train", bus: "bus", car: "drive", ferry: "ferry" };
+  const plural = (w, c) => c > 1 ? (w === "bus" ? "buses" : w === "ferry" ? "ferries" : w + "s") : w;
+  return ` (${[...n].map(([m, c]) => `${c} ${plural(word[m] || m, c)}`).join(", ")})`;
 }
 function renderParsed() {
   const ok = parsed.filter(r => !r.error).length;
   $("#parsed").innerHTML = parsed.map((r, i) => `<div class="pc" data-i="${i}"><span class="mono">${esc(r.date || "no date")}</span><b class="mono">${esc(legName(r))}</b><span class="mono">${esc(r.from)} ${isAir(r) ? "→" : MODE_INFO[modeOf(r)]?.icon || "→"} ${esc(r.to)}</span>${r.seat ? `<span class="mono">${esc(r.seat)}</span>` : ""}${r.note ? `<span class="muted mono">${esc(r.note)}</span>` : ""}
     ${r.error ? `<span class="tag warn" title="${esc(r.error)}">needs fixing</span>` : ""}<span class="sp"><button class="btn small" data-p="edit" type="button">Edit</button>${r.error ? "" : '<button class="btn small primary" data-p="add" type="button">Add</button>'}</span></div>`).join("")
     + (ok > 1 ? `<div class="row"><button class="btn primary" id="addAll" type="button">Add all ${ok}</button></div>` : "");
-  const aa = $("#addAll"); if (aa) aa.onclick = async () => { aa.disabled = true; for (let i = parsed.length - 1; i >= 0; i--) if (!parsed[i].error) await addParsed(i, true); toast("Flights added"); await reload(); };
+  const aa = $("#addAll"); if (aa) aa.onclick = async () => { aa.disabled = true; for (let i = parsed.length - 1; i >= 0; i--) if (!parsed[i].error) await addParsed(i, true); toast("Journeys added"); await reload(); };
 }
 async function addParsed(i, quiet) {
   const r = parsed[i];
@@ -1337,7 +1345,20 @@ function wire() {
     try { const r = await api("/api/import", { method: "POST", body: await f.text(), raw: true, headers: { "content-type": "text/csv" } }); toast(`Imported ${r.added}${r.skipped ? `, skipped ${r.skipped} duplicates` : ""}${r.failed ? `, ${r.failed} couldn't be read` : ""}.`); await reload(); }
     catch (err) { toast(err.message); }
   };
-  const drop = $("#drop"), pick = async f => { if (!f || !/^image\//.test(f.type)) { $("#smartStatus").textContent = "Choose an image file."; return; } try { smartImage = await shrink(f); } catch (e) { $("#smartStatus").textContent = e.message; return; } drop.classList.add("on"); $("#dropText").textContent = `Image ready: ${f.name}. Click to replace.`; };
+  // An image is shrunk before upload; a PDF (e-tickets, booking confirmations) goes as it is, up to 8 MB.
+  const isPdf = f => f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
+  const drop = $("#drop"), pick = async f => {
+    $("#smartStatus").textContent = "";
+    if (!f || !(isPdf(f) || /^image\//.test(f.type) || !f.type)) { $("#smartStatus").textContent = "Choose a PDF or an image."; return; }
+    try {
+      if (isPdf(f)) {
+        if (f.size > 8 * 1024 * 1024) { $("#smartStatus").textContent = "That PDF is over 8 MB. Try a smaller file or a screenshot."; return; }
+        const url = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(new Error("That PDF couldn't be read.")); r.readAsDataURL(f); });
+        smartImage = String(url).replace(/^data:[^;]*;/, "data:application/pdf;"); // some phones label PDFs octet-stream
+      } else smartImage = await shrink(f);
+    } catch (e) { $("#smartStatus").textContent = e.message; return; }
+    drop.classList.add("on"); $("#dropText").textContent = `${isPdf(f) ? "PDF" : "Image"} ready: ${f.name}. Click to replace.`;
+  };
   $("#smartImg").onchange = e => pick(e.target.files[0]);
   drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("on"); });
   drop.addEventListener("dragleave", () => { if (!smartImage) drop.classList.remove("on"); });
