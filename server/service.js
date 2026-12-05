@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { createAI, PROVIDERS } from "./ai.js";
 import { createSearch } from "./search.js";
 import { createConfirmTkt } from "./confirmtkt.js";
+import { cleanPlan, tidyOptions, planStatus, resolvePlace, shortCity } from "../public/lib/plan.js";
 
 export class InputError extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 
@@ -202,13 +203,108 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
       .catch(e => Object.assign(job, { state: "failed", error: e.status ? e.message : "Something went wrong reading the photo.", status: e.status || 500, finished: Date.now() }));
     return { job: id };
   }
-  function visaReadJob(id) {
+  function runJob(task) {
+    for (const [k, j] of jobs) if (Date.now() - j.started > 600_000) jobs.delete(k);
+    const id = randomBytes(9).toString("hex"), job = { state: "working", started: Date.now() };
+    jobs.set(id, job);
+    task().then(result => Object.assign(job, { state: "done", result, finished: Date.now() }))
+      .catch(e => Object.assign(job, { state: "failed", error: e.status ? e.message : "Something went wrong.", status: e.status || 500, finished: Date.now() }));
+    return { job: id };
+  }
+  function startPlanAdvice(id, { extra = "" } = {}) {
+    needAI();
+    if (!db.plans.get(id)) throw new InputError("No plan with that id.", 404);
+    return runJob(() => advisePlan(id, { extra: String(extra || "").slice(0, 300), budgetMs: VISA_JOB_MS }).then(plan => ({ plan })));
+  }
+  function visaReadJob(id) { return jobStatus(id, "That read has expired. Take the photo again."); }
+  function jobStatus(id, expired = "That request has expired. Try again.") {
     const j = jobs.get(String(id));
-    if (!j) throw new InputError("That read has expired. Take the photo again.", 404);
+    if (!j) throw new InputError(expired, 404);
     const seconds = Math.round(((j.finished || Date.now()) - j.started) / 1000);
     if (j.state === "done") return { state: "done", seconds, ...j.result };
     if (j.state === "failed") return { state: "failed", seconds, error: j.error, status: j.status };
     return { state: "working", seconds };
+  }
+
+  /* ---------- trip plans ---------- */
+  // Owner-only (future travel is private). A plan is a request ("Tokyo in April, the three of us, cheapest"),
+  // the route options suggested for it, the one chosen, and the journeys later logged against it (trip = its title).
+  const withPlanStatus = p => ({ ...p, status: planStatus(p, all(), today()) });
+  function plans() {
+    const key = p => (p.depart || "9999") + p.createdAt;
+    return db.plans.list().map(withPlanStatus).sort((a, b) => {
+      const done = x => (x.status.state === "travelled" ? 1 : 0);
+      return done(a) - done(b) || key(a).localeCompare(key(b));
+    });
+  }
+  function checkPlan(input) {
+    const { plan, error } = cleanPlan(input, { people: new Set(people().map(p => p.id)), ref });
+    if (error) throw new InputError(error);
+    return plan;
+  }
+  function createPlan(input = {}) {
+    const p = checkPlan({ from: homeAirport() || "", ...input }), now = new Date().toISOString();
+    if (db.plans.list().some(x => x.title === p.title)) p.title = `${p.title} (${now.slice(5, 10)})`;
+    const id = "p_" + randomBytes(6).toString("hex");
+    return withPlanStatus(db.plans.put(id, { ...p, options: [], chosen: -1, createdAt: now, updatedAt: now }));
+  }
+  function updatePlan(id, input = {}) {
+    const old = db.plans.get(id); if (!old) throw new InputError("No plan with that id.", 404);
+    const p = checkPlan({ ...old, ...input });
+    // a new destination or origin makes the old options wrong
+    const moved = p.toCode !== old.toCode || p.fromCode !== old.fromCode || p.to !== old.to;
+    const rest = moved ? { options: [], chosen: -1, summary: "", tips: [], bestTime: "", sources: [], advisedAt: "" } : {};
+    // renaming a plan carries its logged journeys along (they're linked by trip name)
+    if (p.title !== old.title) for (const f of all().filter(f => f.trip === old.title)) db.put(f.id, { ...db.get(f.id), trip: p.title });
+    const chosen = input.chosen !== undefined ? Math.max(-1, Math.min((old.options || []).length - 1, Number(input.chosen))) : old.chosen;
+    return withPlanStatus(db.plans.put(id, { ...old, ...p, ...rest, chosen: moved ? -1 : chosen, updatedAt: new Date().toISOString() }));
+  }
+  function removePlan(id) { if (!db.plans.del(id)) throw new InputError("No plan with that id.", 404); return { deleted: id }; }
+
+  /** Ask the AI (with web search snippets when SearXNG is set up) for ways to make the trip, then check its answer. */
+  async function advisePlan(id, { extra = "", budgetMs } = {}) {
+    const plan = db.plans.get(id); if (!plan) throw new InputError("No plan with that id.", 404);
+    const gemini = needAI();
+    const usedAirports = new Set(all().flatMap(f => [f.from, f.to]));
+    const from = resolvePlace(plan.from, ref, usedAirports), to = resolvePlace(plan.to, ref, usedAirports);
+    const fromName = from?.city || plan.from, toName = to?.city || plan.to;
+    const flown = forPerson(all(), "me").filter(f => statusOf(f, today()) === "flown");
+    const st = computeStats(flown, ref);
+    const topAirlines = [...st.carriers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c]) => airlineName(ref, c));
+    const names = Object.fromEntries(people().map(p => [p.id, p.name]));
+    const history = `${st.n} flights logged; most flown airlines: ${topAirlines.join(", ") || "none yet"}; home airport ${st.home || "unknown"}.`;
+    const request = {
+      from: plan.from, to: plan.to, depart: plan.depart || "flexible", return: plan.return || (plan.depart ? "one way" : "flexible"),
+      flexibleDates: plan.flexible, travellers: plan.travellers.map(t => names[t] || t), cabin: plan.cabin, priority: plan.priority,
+      modes: plan.modes, notes: [plan.notes, extra].filter(Boolean).join(" ").slice(0, 800),
+    };
+    const places = { [plan.from]: from ? [from.code, ...from.others] : "unknown, choose", [plan.to]: to ? [to.code, ...to.others] : "unknown, choose the nearest major airport" };
+    // live context: what the web says about this route today (only the place names are searched, nothing personal)
+    let snippets = [];
+    if (search()) {
+      const qs = [`flights from ${fromName} to ${toName} airlines direct`, `${fromName} to ${toName} best way to travel`];
+      const got = await Promise.allSettled(qs.map(q => search().search(q)));
+      snippets = got.flatMap(g => (g.status === "fulfilled" ? g.value.results.slice(0, 5) : [])).map(r => ({ site: r.site, title: r.title, snippet: r.snippet, url: r.url }));
+    }
+    const out = await gemini.plan({ request, today: today(), home: st.home ? `${st.home} (${shortCity(ref.ap.get(st.home)?.city)})` : plan.from, history, places, search: snippets, budgetMs });
+    const options = tidyOptions(out.options, ref);
+    if (!options.length) throw new InputError("The AI's routes didn't check out (unknown airports or broken connections). Try again, or add detail in the notes.", 422);
+    const str = (v, n) => String(v ?? "").trim().slice(0, n);
+    const next = {
+      ...db.plans.get(id), options, chosen: -1, summary: str(out.summary, 600), bestTime: str(out.bestTime, 200),
+      tips: (Array.isArray(out.tips) ? out.tips : []).map(t => str(t, 240)).filter(Boolean).slice(0, 6),
+      sources: snippets.slice(0, 6).map(r => ({ title: str(r.title, 120), url: r.url, site: r.site })),
+      advisedAt: new Date().toISOString(), adviceModel: `${gemini.provider} ${gemini.model}`,
+    };
+    return withPlanStatus(db.plans.put(id, next));
+  }
+
+  /** Journeys from a pasted booking confirmation (already read and checked by the owner), logged against the plan. */
+  function addPlanBookings(id, rows = []) {
+    const plan = db.plans.get(id); if (!plan) throw new InputError("No plan with that id.", 404);
+    if (!Array.isArray(rows) || !rows.length) throw new InputError("Nothing to add.");
+    const made = rows.slice(0, 20).map(r => create({ ...r, trip: plan.title, travellers: r.travellers || plan.travellers }, "manual"));
+    return { added: made.length, ids: made.map(f => f.id), plan: withPlanStatus(db.plans.get(id)) };
   }
 
   /* ---------- people ---------- */
@@ -505,6 +601,7 @@ export function createService({ db, ref, aiEnv = {}, makeAI = createAI, searchEn
     exportCSV: () => toOpenFlightsCSV(all(), ref, today()),
     aiStatus, aiExtract, aiAsk, aiStory, aiNameTrips, aiWhereNext, lookup, aiSettings, setAISettings, aiModels,
     searchSettings, setSearchSettings, webSearch, aiDigest,
+    plans, createPlan, updatePlan, removePlan, advisePlan, startPlanAdvice, addPlanBookings, jobStatus,
     visas, visasXlsx, createVisa, updateVisa, removeVisa, visaPhoto, aiVisa, startVisaRead, visaReadJob,
     get features() { return { ai: Boolean(ai()), lookup: Boolean(lookupProvider), search: Boolean(search()) }; },
   };
