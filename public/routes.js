@@ -1,9 +1,10 @@
 /* global d3, topojson */
 // Routes: one journey at a time, by year (January to December) or all years, with autoplay. A numbered list on one side; on the other a globe that turns and zooms so the
 // route's two ends sit clearly in view, with the arc drawn and a plane (or train, car…) flying it, and dials for
-// distance, speed and elapsed time.
+// distance, speed, elapsed time and carbon (each traveller's share, in CO2e; see lib/carbon.js).
 import { durMin, hm, niceDate, airlineName, planeName, legName, modeOf, isAir, MODE_INFO, statusOf } from "./lib/core.js";
 import { GROUND_STYLE } from "./globe.js";
+import { co2Kg, fmtCo2, treeYears } from "./lib/carbon.js";
 
 const GOLD = "#F6C667", GOLD_RGB = "246,198,103";
 const PAGE = 12;
@@ -47,7 +48,11 @@ export function createRoutes(el, opts) {
     const a = ap(f.from), b = ap(f.to);
     if (!a || !b) return null;
     const mins = durMin(f), km = Math.round(f.distanceKm || d3.geoDistance([a.lon, a.lat], [b.lon, b.lat]) * 6371);
-    return { f, a, b, mins, km, mode: modeOf(f), kmh: mins ? Math.round(km / (mins / 60)) : 0 };
+    const mode = modeOf(f), people = Array.isArray(f.travellers) && f.travellers.length ? f.travellers.length : 1;
+    const co2 = co2Kg({ mode, km, cabin: f.cabin, people });
+    // the same trip by air (economy), to show what a train, bus or ferry saved; ground distances include 20% for winding
+    const byAir = mode === "air" || mode === "car" ? 0 : co2Kg({ mode: "air", km: km / 1.2 });
+    return { f, a, b, mins, km, mode, kmh: mins ? Math.round(km / (mins / 60)) : 0, co2, byAir };
   };
 
   /** Where to look so both ends are in view: the midpoint, nudged north so the arc sits low with room for labels. */
@@ -167,6 +172,7 @@ export function createRoutes(el, opts) {
       el.querySelector("#rdKm small").textContent = leg.mode === "air" ? "KM FLOWN" : "KM SO FAR";
       setDial(el.querySelector("#rdSpeed"), leg.kmh / 1000, leg.kmh ? `${leg.kmh}` : "–");
       setDial(el.querySelector("#rdTime"), e, hm(leg.mins * e));
+      setDial(el.querySelector("#rdCo2"), (leg.co2 * e) / 2000, Math.round(leg.co2 * e).toLocaleString("en-IN"));
     }
     // autoplay: once the vehicle has landed, hold a moment, then go to the next journey
     if (playing && leg && prog >= 1 && !from && !playTimer) playTimer = setTimeout(advance, reduceMotion ? 2500 : 1300);
@@ -258,12 +264,24 @@ export function createRoutes(el, opts) {
       <p class="rsub">${what || esc(MODE_INFO[leg.mode].label)}${f.duration ? "" : " · time estimated"}</p>
       ${travellerChips(f)}
       <p class="rbig2">${leg.km.toLocaleString("en-IN")} <small>km</small></p>
+      <p class="rco2" title="Estimate: UK government (DESNZ 2024) factors per passenger-km; flights include radiative forcing">🌱 <b>${fmtCo2(leg.co2)}</b> CO₂e ${leg.mode === "car" && (f.travellers || []).length > 1 ? "each (car shared)" : "per person"}${leg.mode !== "car" && leg.byAir > leg.co2 ? ` · <span class="rsave">${fmtCo2(leg.byAir - leg.co2)} less than flying</span>` : leg.co2 >= 21 ? ` · about ${treeYears(leg.co2) === 1 ? "one tree" : `${treeYears(leg.co2).toLocaleString("en-IN")} trees`} would take a year to absorb it` : ""}</p>
       <p class="rsub dim">${esc(niceDate(f.date))}${f.time ? ` · ${esc(f.time)}` : ""}${up ? " · upcoming" : ""} · ${esc(f.from)} → ${esc(f.to)}${f.seat ? ` · seat ${esc(f.seat)}` : ""}</p>`;
     renderList(dir);
     pager.querySelector(".rcount").textContent = `${pad2(idx + 1)} / ${pad2(list.length)}`;
     cap.innerHTML = `<span>FIG. ${pad2(idx + 1)} &nbsp; ${esc(cityOf(leg.a).toUpperCase())} TO ${esc(cityOf(leg.b).toUpperCase())}</span><span>${leg.mode === "air" ? "GREAT-CIRCLE ROUTE" : "STRAIGHT LINE · ROUTE APPROXIMATE"}</span>`;
     renderTimeline();
     const pb = el.querySelector("[data-play]"); if (pb && !playing) pb.innerHTML = playLabel();
+  }
+
+  /** The year's (or all years') totals: journeys, distance and carbon, with carbon split by mode. */
+  function renderTotal() {
+    const legs = list.map(legOf).filter(Boolean), out = el.querySelector(".rtotal");
+    if (!legs.length) { out.innerHTML = ""; return; }
+    const kg = legs.reduce((n, l) => n + l.co2, 0), km = legs.reduce((n, l) => n + l.km, 0);
+    const byMode = [...legs.reduce((m, l) => m.set(l.mode, (m.get(l.mode) || 0) + l.co2), new Map())].sort((a, b) => b[1] - a[1]);
+    out.innerHTML = `<span>${year === "all" ? "All years" : year}</span><span>${legs.length} journey${legs.length > 1 ? "s" : ""}</span><span>${km.toLocaleString("en-IN")} km</span>
+      <span class="rt-co2" title="Each traveller's share, estimated with UK government (DESNZ 2024) factors">🌱 ${fmtCo2(kg)} CO₂e</span>${byMode.length > 1 ? `<span class="dim">${byMode.map(([m, v]) => `${MODE_INFO[m].icon} ${fmtCo2(v)}`).join(" · ")}</span>` : ""}
+      <span class="dim">≈ ${treeYears(kg).toLocaleString("en-IN")} trees for a year</span>`;
   }
 
   function renderYears(all) {
@@ -278,6 +296,7 @@ export function createRoutes(el, opts) {
       <div class="rside">
         <div class="rpeople" role="group" aria-label="Whose journeys"></div>
         <div class="ryears" role="group" aria-label="Year"></div>
+        <p class="rtotal"></p>
         <div class="rinfo" aria-live="polite"></div>
         <div class="rlistwrap"><table class="rlist"></table></div>
         <div class="rpages" hidden><button class="rp-btn" type="button" data-page="-1" aria-label="Previous page">‹</button><span class="rp-label mono"></span><span class="rp-dots"></span><button class="rp-btn" type="button" data-page="1" aria-label="Next page">›</button></div>
@@ -286,7 +305,7 @@ export function createRoutes(el, opts) {
       <div class="rstage"><canvas aria-label="Globe showing the selected route" role="img"></canvas>
         <i class="rc tl"></i><i class="rc tr"></i><i class="rc bl"></i><i class="rc br"></i>
         <div class="rdials left">${dial("rdKm", "KM FLOWN")}${dial("rdSpeed", "AVG KM/H")}</div>
-        <div class="rdials right">${dial("rdTime", "ELAPSED H")}</div>
+        <div class="rdials right">${dial("rdTime", "ELAPSED H")}${dial("rdCo2", "KG CO₂E")}</div>
         <div class="rtimeline" hidden></div>
         <div class="rcap mono"></div>
       </div></div>`;
@@ -332,6 +351,7 @@ export function createRoutes(el, opts) {
     renderYears(all);
     const key = f => f.date + (f.time || "");
     list = year === "all" ? all.sort((a, b) => key(b).localeCompare(key(a))) : all.filter(f => f.date.startsWith(year)).sort((a, b) => key(a).localeCompare(key(b)));
+    renderTotal();
     if (!list.length) {
       stopPlay();
       el.querySelector(".rinfo").innerHTML = `<div class="empty"><h2>No journeys to show</h2><p>Add a flight, or pick someone else above.</p></div>`;

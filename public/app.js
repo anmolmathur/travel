@@ -5,6 +5,7 @@ import {
 } from "./lib/core.js";
 import { RAIL_CLASSES, RAIL_QUOTAS, BERTH_TYPES, STATIONS, parseIrctc, statusKind, legLinks } from "./lib/rail.js";
 import { resolvePlace } from "./lib/plan.js";
+import { co2Kg, fmtCo2 } from "./lib/carbon.js";
 import { VISA_ZONES, VISA_ENTRIES, VISA_KINDS, visaStatus, visaFor, visaPlace, maskNo, byRecent } from "./lib/visa.js";
 import { createGlobe, GROUND_STYLE } from "./globe.js";
 import { createRoutes } from "./routes.js";
@@ -925,14 +926,15 @@ function renderInsights() {
   const yrs = [...s.years.keys()].sort(), yearsAll = d3.range(+yrs[0], +yrs.at(-1) + 1).map(String);
   const peakM = s.months.indexOf(Math.max(...s.months)), peakD = s.dows.indexOf(Math.max(...s.dows));
   const busiest = [...s.years.entries()].sort((a, b) => b[1].n - a[1].n)[0];
-  const co2 = s.km * 0.1 / 1000;
+  // each traveller's share, the same estimate as on Routes (DESNZ 2024 factors by mode, haul and cabin)
+  const co2 = fl.reduce((n, f) => n + co2Kg({ mode: modeOf(f), km: f.distanceKm, cabin: f.cabin, people: (f.travellers || []).length || 1 }), 0);
   el.innerHTML = `
   <div class="lead">
     <div><b>${fmt(s.km / Math.max(1, s.years.size))}</b><span>km in an average year</span></div>
     <div><b>${busiest[0]}</b><span>busiest year · ${busiest[1].n} flights</span></div>
     <div><b>${MONTHS[peakM]}</b><span>month you fly most</span></div>
     <div><b>${fmt(s.min / 60)} h</b><span>in the air</span></div>
-    <div><b>${co2.toFixed(1)} t</b><span>CO₂, rough estimate</span></div>
+    <div><b>${fmtCo2(co2)}</b><span>CO₂e, estimated per person</span></div>
   </div>
   <div class="grid">
     <div class="card span2"><h3>Flights by year</h3>${bars(yearsAll.map(y => s.years.get(y)?.n || 0), yearsAll.map(y => "’" + y.slice(2)), { label: "Flights per year" })}</div>
